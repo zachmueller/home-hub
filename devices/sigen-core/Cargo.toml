@@ -22,5 +22,7 @@ serde_json = "1"
 toml = "0.9"
 
 [dev-dependencies]
-# Only to check the block plan's fingerprint against the old logger's.
+# To check the block plan's fingerprint against the old logger's.
 sha1_smol = "1"
+# To check the router's config names only sensors the firmware publishes.
+toml = "0.9"

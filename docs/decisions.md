@@ -523,3 +523,40 @@ read it without building anything. Rust tools (the history import) can use
   on), and a `FunctionCode` variant other than 3 or 4. It also covers 21
   (write file record). The structural guarantee is that a request can only
   be built from `FunctionCode`, which has the two read variants.
+
+## 34. The tier rules (WP5)
+
+The note gives each tier's rate. These are the details it leaves open:
+
+- **One message per tick.** Whatever a tick publishes (fast fields, a
+  changed state field, a medium window that just closed, the health
+  readings) goes in one payload with that tick's `ts`, the time the fast
+  blocks were read.
+- **Windows and heartbeats are aligned to the clock** (UTC), from the sample
+  time, like the router's throttle windows (decision 19). A state field's
+  heartbeat is due when it was last published in an earlier minute, a config
+  field's in an earlier UTC day, and a slow field from a fast block goes out
+  in the first sample of each minute. A field read less often than its
+  heartbeat (an inverter alarm or battery-block field, every 60s) goes out
+  every time it's read, so jitter in the tick can't skip one.
+- **A medium value is stamped with the first sample after its window.** The
+  mean of 01:40:00–01:40:10 goes out in the 01:40:10 sample. It's dropped if
+  the loop stalled past the next window, rather than published with a time
+  well after the readings it describes. A window with no readings publishes
+  nothing.
+- **"Changed" compares with the last published value**, exactly. Values come
+  from integers, so there's no rounding noise to allow for. A field that
+  goes to "no value" and comes back is compared with what was published
+  before the gap.
+- **Static fields**: the identity strings go out every time the identity
+  block is read, which is after every Modbus connect. The engine also asks
+  for every static value after each MQTT connect, and
+  `battery_rated_capacity_wh` (read every sample) goes out when it changes.
+- **The rules are a pure `Publisher`**, given each sample's time and blocks,
+  so the history import (WP6) can run the archive through the same code and
+  thin the change-detected fields exactly as the firmware would.
+- **Buffered messages are binary**: 8 bytes of time, then a sensor byte, a
+  tag and the value for each entry. Most numbers are a short decimal (an
+  integer over a power of ten), stored as a varint mantissa, and anything
+  else as an `f64`, so every value comes back bit for bit. A 1Hz sample is
+  about 60 bytes, under the note's 100-byte budget.

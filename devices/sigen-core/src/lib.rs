@@ -15,15 +15,22 @@
 //! | Registers and sample rates | [`fields`] |
 //! | Firmware (read-only Modbus client) | [`modbus`] |
 //! | Firmware (the import mapping) | [`mapping`] |
+//! | Registers and sample rates (the tiers) | [`publish`] |
+//! | Resilience (compact binary samples) | [`message`] |
+//! | Static, and Resilience (device health) | [`sensors`] |
 
 #![deny(missing_docs)]
 
 pub mod fields;
 pub mod mapping;
+pub mod message;
 pub mod modbus;
 pub mod plan;
+pub mod publish;
 pub mod regmap;
+pub mod sensors;
 mod tables;
+pub mod testing;
 
 /// The inverter's `device_id` (spec: *Naming*).
 pub const DEVICE_ID: &str = "sigen_inverter";
