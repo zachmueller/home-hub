@@ -1197,3 +1197,31 @@ Zach answered open questions 11, 12, 13 and 17 from `security.md`:
   server isn't: once no secret is in the image, the SHA-256 (which now
   arrives over TLS) is what matters. Choosing mTLS raised questions 18 and
   19.
+
+## 58. Answers to the security questions, second round (2026-12-22)
+
+Zach answered open questions 14, 15, 16, 18 and 19:
+
+- **14: neither flash encryption nor secure boot, for now.** Nothing in the
+  bootloader changes and no eFuse is burned for them. Either can still be
+  added later, in one USB session that flashes a new bootloader and
+  everything else.
+- **15: NVS is encrypted with the HMAC scheme, with a key the chip makes.**
+  `CONFIG_NVS_ENCRYPTION`, `CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC` and
+  `CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=5`. On the first boot of the first image
+  built with it, `nvs_flash_init()` burns 256 random bits into eFuse key
+  block 5 with purpose `HMAC_UP`, read- and write-protected. Nobody ever
+  knows the key. The spare dev board gets one too. The Mac can no longer
+  read or make NVS images, so settings go in through the mailbox.
+- **16: the device's credential goes in through a mailbox** in the first 4KB
+  of `spare`, written over USB with `espflash write-bin`. The firmware moves
+  it into NVS and erases the sector on its next boot. `modbus_host` and
+  `sample_period` travel the same way, replacing the NVS-image method.
+- **18: every MQTT client logs in with a client certificate**: the router,
+  Home Assistant, `admin` and each device. One listener (8883),
+  `require_certificate true`, `use_identity_as_username true`. No
+  `password_file`, and no MQTT passwords anywhere.
+- **19: device keys are made on the Mac**, delivered through the mailbox,
+  and kept nowhere else: replacing one means issuing a new one. Client
+  certificates last until the CA expires (20 years). A revoked certificate
+  goes on a CRL that Mosquitto reads, made with a 20-year `nextUpdate`.
