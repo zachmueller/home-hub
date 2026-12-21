@@ -2,7 +2,7 @@
 resolver = "3"
 # Crates are added as their work packages land: router, devices/sigen-core
 # and tools/*.
-members = ["telemetry-spec", "tools/migrate"]
+members = ["router", "telemetry-spec", "tools/migrate"]
 # The ESP32 app has its own target and toolchain, so it stays outside the
 # workspace and depends on the shared crates by path.
 exclude = ["firmware/sigen-esp32"]
