@@ -6,10 +6,19 @@ Grafana, plus Home Assistant if you ask for it.
 ```sh
 make dev-up      # start it and apply the database migrations
 make dev-up-ha   # the same, plus Home Assistant
+make dev-up-router  # the same, plus the router as the container the Pi will run
 make dev-ps      # what's running
 make dev-down    # stop it, keeping the data
 make dev-reset   # stop it and delete the data
 make test-db     # run the migrations on a fresh container and check the result
+make test-integration   # the router's integration tests
+```
+
+Day to day, run the router with cargo against the stack:
+
+```sh
+set -a && . ./.env && set +a
+ROUTER_CONFIG=dev/router.toml cargo run -p router
 ```
 
 The first `make dev-up` writes `.env` from `.env.example`, with a random

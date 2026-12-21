@@ -1,0 +1,12 @@
+# Keep the build context small, and keep secrets and local data out of it.
+target/
+.git/
+.env
+.env.*
+data/
+password_file
+*.pem
+live-cert/
+*.bin
+firmware/
+docs/

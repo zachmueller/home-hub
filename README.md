@@ -14,7 +14,8 @@ only ever reads: the firmware has no code path that writes to the inverter.
 
 ## Status
 
-Early. The pieces below are being built in order, and most don't exist yet.
+Early. The pieces below are being built in order. So far: the spec crate, the
+database schema, the local dev stack and the router.
 
 ## Layout
 
@@ -40,6 +41,7 @@ make check              # fmt, clippy, tests and docs: must pass before every co
 make dev-up             # start the local stack and apply migrations
 make test-db            # run the migrations on a fresh container and check the result
 make test-integration   # router tests against the local stack
+make image              # build the router's arm64 image
 ```
 
 `make help` lists every target. The dev stack is described in

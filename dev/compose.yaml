@@ -83,6 +83,30 @@ services:
       timeout: 3s
       retries: 40
 
+  # Optional: the router as the container the Pi will run, with the Pi's
+  # memory limit. `make dev-up-router`. Day to day, run it with cargo instead.
+  router:
+    profiles: ["router"]
+    build:
+      context: .
+      dockerfile: router/Dockerfile
+    image: home-hub-dev/router
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_ROUTER_PASSWORD: ${MQTT_ROUTER_PASSWORD:?set in .env}
+      PG_HOST: timescaledb
+      PG_PORT: "5432"
+      PG_DATABASE: ${PG_DATABASE:?set in .env}
+      PG_ROUTER_PASSWORD: ${PG_ROUTER_PASSWORD:?set in .env}
+      FIRMWARE_BASE_URL: ${FIRMWARE_BASE_URL:?set in .env}
+    mem_limit: 256m
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+
   # Optional, to check MQTT Discovery: `make dev-up-ha`.
   homeassistant:
     image: ghcr.io/home-assistant/home-assistant:2026.12.3

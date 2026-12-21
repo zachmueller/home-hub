@@ -219,3 +219,118 @@ match.
 7. **Colima now shares the repo's parent folder with its VM**, so the Pi's
    `deploy/` stack can be rehearsed on the Mac with its bind mounts. The dev
    stack still copies its config into images, so it doesn't depend on that.
+
+## 19. What Home Assistant receives (WP3)
+
+- **One retained JSON object per device** on `ha/<device_id>/state`, holding
+  the latest published value of every allowlisted sensor. The whole object is
+  republished whenever a value in it changes. Publishing only what changed
+  would leave the retained message holding one sensor, so the other entities
+  would be unknown after Home Assistant restarts. Home Assistant doesn't
+  record a state that hasn't changed, so the throttle still decides what its
+  recorder stores.
+- **Each Discovery `value_template` renders nothing for a sensor that isn't
+  in the object yet**, which Home Assistant ignores. This is written from Home
+  Assistant's documented behaviour and hasn't been checked against a running
+  one yet: that happens in the WP6 end-to-end bench test.
+- **Throttle windows are aligned to the clock**, so sensors that share a
+  throttle close together and go out in one message.
+- **Only numeric readings are routed.** Text values (`states`) are stored but
+  not sent to Home Assistant in V1. Nothing in the notes needs them there.
+- **A message older than `ha_max_age` (30s by default) on arrival is stored
+  but not routed**, and neither is one older than a message already routed
+  for that device. Without this, a device replaying its backlog after an
+  outage would show hours-old values in Home Assistant as if they were
+  current, since Home Assistant has no notion of the sample time. It's a
+  `[settings]` value in the config.
+
+## 20. The hub is a built-in device (WP3)
+
+Routes can name `hub` without a `[[device]]` entry, and giving it one is an
+error. It has no command class, because it takes no commands.
+
+The router publishes `telemetry/hub/availability` itself: `online` when it
+connects, `offline` when it stops, and `offline` as its Last Will. That comes
+back through its own subscription and is passed on to Home Assistant like any
+device's, so the hub's entities go unavailable if the router dies.
+
+## 21. Discovery clean-up (WP3)
+
+The router subscribes to `homeassistant/#` as well as the spec's three
+filters. Each time it connects, the broker resends the retained configs, and
+the router clears any that it published before (they carry
+`"origin": {"name": "home-hub-router"}`) and that aren't in the config now.
+Configs without that marker are never touched.
+
+It can't clear a removed device's retained `ha/<id>/state` or
+`ha/<id>/availability`, because it has no read access to those. Use the
+`admin` login for that.
+
+## 22. Commands (WP3)
+
+- **The OTA URL check** needs `FIRMWARE_BASE_URL` to end with `/`, and the
+  URL to be that prefix followed by a plain relative path to a `.bin` file:
+  letters, digits, `.`, `_`, `-` and `/` only, with no empty, `.` or `..`
+  segments.
+- **A command for a device that takes none** (not in the config, or the hub)
+  goes to `rejected_messages` as `unknown_device`. It can't go in `commands`,
+  whose `class` column must be `guarded` or `direct`.
+- **The router's own forwards come back on its `cmd/#` subscription.** It
+  recognises them and doesn't log them twice. Any other command on a guarded
+  device's `cmd/` topic is logged as `observed` with the reason "not forwarded
+  by the router": only `admin` could have sent it.
+- **An empty payload on a command topic is ignored.** That's how a retained
+  message is cleared.
+- **The retain flag is only visible at subscription time.** A broker marks a
+  message as retained when it sends it because of a new subscription, not
+  when it delivers it live or from a session's queue. So the router rejects
+  the retained commands it finds when it connects, and devices do the same.
+- **Known limit: commands sent while the router is down are queued by the
+  broker and forwarded when it returns.** That's the persistent session doing
+  for commands what it does for telemetry. It's harmless for OTA. It wouldn't
+  be for battery commands, which will need an expiry time in the command
+  before they're added.
+
+## 23. How rows get to the database (WP3)
+
+- **Message handling never touches the database.** A series seen for the
+  first time gets an in-memory entry at once, with its kind from the map it
+  arrived in, and its rows are buffered against that entry. The writer
+  registers it at the next flush. So Home Assistant routing and buffering
+  both carry on through a database outage, and a router that starts while the
+  database is down still works.
+- **The buffer is fixed-size chunks** of up to 5,000 rows, each allocated at
+  full size. One chunk is one transaction. The bytes counted against the cap
+  are the bytes really allocated, which a growing vector wouldn't guarantee.
+  At the cap, the oldest chunk is dropped.
+- **A new series' `unit`, `device_class` and `value_labels`** are filled in
+  from its Discovery metadata when it's registered. The router can't update
+  them later, because it has no `UPDATE` right on `series`.
+- **If the database refuses a batch because of its data** (a data or
+  integrity error), the writer retries that batch one row at a time, so one
+  bad row doesn't take up to 5,000 good ones with it. Refused rows are counted
+  in `buffer_rows_dropped`. Any other error means the database is unwell: the
+  batch goes back in the buffer and the writer reconnects with backoff.
+- **NUL characters in text are replaced** with U+FFFD before they're
+  buffered. Postgres can't store them.
+- **The reasons in `rejected_messages`:** `malformed`, `unknown_version`,
+  `bad_topic`, `unknown_device`, and for a partly bad message the first of
+  `bad_sensor_id`, `wrong_map`, `non_finite`, `wrong_type` or `kind_mismatch`,
+  with every problem listed in `detail`.
+
+## 24. Other router choices (WP3)
+
+- **Two extra health metrics:** `messages_future_ts` (the count behind the
+  future-timestamp flag) and `buffer_rows` (how many rows are waiting for the
+  database).
+- **Config additions:** a `[settings]` table (`future_ts_threshold`,
+  `ha_max_age`), an optional `name` on a device, and in `[route.discovery]`
+  an optional `component` (`sensor` or `binary_sensor`), `name` and
+  `value_labels`. `mode` can be left out when the throttle is `"0s"`.
+- **Everything the router publishes is QoS 1.** It acks each incoming message
+  as soon as it has been handled, using manual acks.
+- **The image holds both `router` and `migrate`**, and is built with a pinned
+  `rust:1.91` image so the build doesn't depend on what `stable` is that day.
+- **The integration tests run the router in-process** against the dev stack.
+  The OTA test uses `sigen_inverter`, because the dev broker's ACL only lets
+  the router write the `cmd/` topic of a device it lists as guarded.

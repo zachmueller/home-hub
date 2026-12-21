@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: help check fmt fmt-check clippy test doc dev-up dev-up-ha dev-down dev-reset dev-ps test-db test-integration
+.PHONY: help check fmt fmt-check clippy test doc image dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -26,6 +26,14 @@ test:
 doc:
 	RUSTDOCFLAGS="-D warnings" $(CARGO) doc --workspace --no-deps --quiet
 
+# --- The router image --------------------------------------------------------
+
+# The Pi is arm64. Apple silicon builds that natively.
+IMAGE_PLATFORM ?= linux/arm64
+
+image: ## Build the router image (which also holds the migrate tool)
+	docker buildx build --platform $(IMAGE_PLATFORM) -f router/Dockerfile -t home-hub/router --load .
+
 # --- Local dev stack ---------------------------------------------------------
 
 COMPOSE_DEV = docker compose --env-file .env -f dev/compose.yaml
@@ -43,14 +51,17 @@ dev-up-ha: .env ## The same, plus Home Assistant
 	$(COMPOSE_DEV) --profile ha up -d --build --wait
 	$(WITH_ENV) $(CARGO) run --quiet -p migrate
 
+dev-up-router: image dev-up ## The same, plus the router running as its container
+	$(COMPOSE_DEV) --profile router up -d --build router
+
 dev-down: ## Stop the local dev stack, keeping its data
-	$(COMPOSE_DEV) --profile ha down
+	$(COMPOSE_DEV) --profile ha --profile router down
 
 dev-reset: ## Stop the local dev stack and delete its data
-	$(COMPOSE_DEV) --profile ha down --volumes
+	$(COMPOSE_DEV) --profile ha --profile router down --volumes
 
 dev-ps: ## Show the dev stack's containers
-	$(COMPOSE_DEV) --profile ha ps
+	$(COMPOSE_DEV) --profile ha --profile router ps
 
 test-db: ## Database tests: run the migrations on a fresh container (needs Docker)
 	$(CARGO) test -p migrate --test fresh_database -- --ignored
