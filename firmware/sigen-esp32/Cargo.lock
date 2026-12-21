@@ -1228,6 +1228,7 @@ dependencies = [
 name = "sigen-esp32"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "embuild",
  "esp-idf-svc",
  "log",

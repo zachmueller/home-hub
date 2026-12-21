@@ -29,6 +29,7 @@ debug = true
 opt-level = "z"
 
 [dependencies]
+anyhow = "1"
 esp-idf-svc = "0.54"
 log = "0.4"
 sigen-core = { path = "../../devices/sigen-core" }
@@ -38,4 +39,6 @@ telemetry-spec = { path = "../../telemetry-spec" }
 embuild = "0.33"
 
 [lints.rust]
+# Unsafe is needed for a few ESP-IDF calls esp-idf-svc doesn't wrap. Each one
+# is in src/sys.rs, with its reason.
 unsafe_op_in_unsafe_fn = "deny"

@@ -1005,3 +1005,121 @@ running image is pending verify.
   which breaks `esp-idf-sys`'s own libc checks. Check this before running
   `cargo update` there.
 - **The first image is 1.09MB**, 17% of its slot.
+
+## 51. The firmware's build-time config (WP7)
+
+- **From the environment, with `option_env!`**: `SIGEN_MQTT_HOST`,
+  `SIGEN_MQTT_PORT` (default 1883), `SIGEN_MQTT_PASSWORD`,
+  `FIRMWARE_BASE_URL` (the router's value; the device adds `sigen-esp32/`,
+  decision 30), `SIGEN_MODBUS_HOST` and `SIGEN_SNTP_SERVER` (default
+  `pool.ntp.org`; the notes name no server). `option_env!` rather than a
+  `build.rs` that passes values on, so the password never appears in the
+  build script's output.
+- **`firmware/sigen-esp32/.env.example`** is the template, in the same style
+  as `deploy/.env.example`: `CHANGE_ME` for addresses, and
+  `op://Smart Home Hub/mqtt-sigen_inverter/password` for the password, read by
+  `op run --env-file`. It's separate from the root `.env`, which is the Mac's
+  dev stack.
+- **Unset values become placeholders**, so `cargo build --release` works in
+  CI and on a bare checkout. `build.rs` warns, naming the missing variables
+  (never their values), and the firmware logs the same names at boot.
+- **Never logged by the firmware**: the broker URL, the firmware folder and
+  the password aren't in any of its log lines. On the device's serial console
+  only, `sigen-core` logs an accepted OTA command's URL and a rediscovered
+  Modbus host, and ESP-IDF logs the broker's name if `SIGEN_MQTT_HOST` is a
+  name whose lookup fails. On the build machine, rustc records each
+  `option_env!` value, the password included, in the dependency files under
+  `target/`, which git ignores.
+- **The password is in the image**, and images are served over plain HTTP on
+  the LAN, so anyone on the LAN could download one and read it. Accepted for
+  V1: the broker has no TLS, so the same password crosses the LAN in the clear
+  on every connect anyway, and the device's ACL only allows its own topics.
+  Moving it into NVS would keep it out of images, if TLS ever arrives.
+- **The inverter's address and the sample rate can come from NVS**
+  (`modbus_host`, `sample_period`), which override the build's values. V1 has
+  no command to set them, so they're written over USB with an NVS image
+  (README).
+
+## 52. The firmware's MQTT client (WP7)
+
+`src/mqtt.rs` meets decisions 36 and 41 on `esp-mqtt`:
+
+- **`publish`, not `enqueue`.** `publish` writes to the socket at once.
+  `enqueue` leaves it to the client's task, which only gets to its outbox
+  between waits of up to a second, too slow for a 20-a-second replay.
+- **Fails while disconnected** three ways: the wrapper's own connection flag
+  (set from `MQTT_EVENT_CONNECTED` and `_DISCONNECTED`),
+  `CONFIG_MQTT_SKIP_PUBLISH_IF_DISCONNECTED`, and a lost connection ending
+  any wait for an ack.
+- **Done at the `PUBACK`**: up to 2s (`MQTT_EVENT_PUBLISHED` with the
+  message's ID), as in `sigen-sim`.
+- **A small outbox**: 16KB, and anything unacked is dropped after 10s
+  (`CONFIG_MQTT_OUTBOX_EXPIRED_TIMEOUT_MS`). Until then `esp-mqtt`
+  retransmits an unacked message about every second, and sends what it holds
+  after a reconnect. So a message whose publish was reported failed (and
+  went into the ring buffer) can still reach the broker, and be stored twice.
+  The unique index absorbs it.
+- **The retain flag of incoming messages** isn't in `esp-idf-svc`'s event
+  type, so a second handler for `MQTT_EVENT_DATA` reads it from ESP-IDF's
+  event (`src/sys.rs`). It's registered before anything is subscribed, and the
+  main loop subscribes only after it sees `Connected`, so no message can
+  arrive before it's there. Messages bigger than the 2KB buffer are dropped.
+- **Clean session, resubscribed after every connect**, by the main loop (the
+  engine doesn't subscribe), and retried on later passes until the subscribe
+  goes out. A broker that refused it wouldn't be noticed, but the ACL allows
+  it.
+- **Reconnects every 5s**, `esp-mqtt`'s fixed interval. The note asks for
+  backoff on MQTT reconnects too, but `esp-mqtt` has no backoff, and one
+  connection attempt every 5s to a broker on the LAN costs nothing. The
+  Modbus link keeps its backoff (decision 35).
+- **`offline` before a planned reboot** (after an update, or when rolling
+  back), then half a second for it to leave, so Home Assistant shows the
+  device unavailable at once rather than when the Last Will fires about 22s
+  later.
+
+## 53. Rediscovery's sweep, and the watchdog's timeout (WP7)
+
+- **The sweep** tries every host on the device's own /24 but itself
+  (`sigen_core::rediscover::sweep_hosts`), on the Modbus port, 8 connects at
+  a time, each giving up after 400ms. That's at most about 13s. At most 8
+  hosts that answer are passed to the identity check, the lowest addresses
+  first.
+- **The watchdog's timeout is 300s.** A rediscovery blocks the main loop
+  (decision 36), and the timeout allows for the slowest pass that isn't
+  stuck, with every step at its worst:
+  - the sweep: 13s
+  - 8 candidates, each a connect and four identity reads, where a read is a
+    write and two socket reads that can each take the 2s timeout: 208s
+  - the probe, with a reconnect and retry: 16s
+  - three publishes, each waiting up to 6s for `esp-mqtt`'s task to let go
+    of its lock (one pass of it can resend, retransmit and ping), then the
+    write and the ack: 30s
+  - a subscribe after a connect: 8s
+
+  That's about 275s. (The first estimate, 111s against a 120s timeout,
+  counted a Modbus read as one timeout and left out `esp-mqtt`'s lock: found
+  in review.) The firmware works it out at start-up and logs an error if it
+  ever exceeds the timeout. In practice a sweep takes a few seconds. A stuck
+  loop still resets the board, within 5 minutes, which loses the ring
+  buffer's contents, so the timeout errs long.
+- **The watchdog is fed only in the main loop**, which is the only task
+  subscribed to it. ESP-IDF's idle tasks are watched too, as by default.
+
+## 55. Smaller firmware choices (WP7)
+
+- **`reset_reason`** is ESP-IDF's reason in snake case: `power_on`,
+  `software`, `panic`, `task_watchdog`, `brownout`, `usb_peripheral` and so
+  on. That's the form
+  the engine's tests already used.
+- **`free_heap_bytes`** is internal RAM and PSRAM together
+  (`esp_get_free_heap_size`). After the ring buffer's 6MB it should be
+  about 2MB (a bench check), and a leak shows as a fall either way.
+- **The ring buffer** is a 6MB zeroed allocation from PSRAM
+  (`heap_caps_calloc` with `MALLOC_CAP_SPIRAM`), so it fails loudly at boot
+  if the PSRAM isn't there, rather than quietly taking internal RAM.
+- **The W5500** runs at 20MHz SPI, with the MAC address ESP-IDF derives for
+  Ethernet from the chip's eFuse, since the W5500 has none of its own.
+- **The SNTP gate** latches the first sync in SNTP's callback, because
+  ESP-IDF's sync status resets once it's been read.
+- **A Modbus host given as an IP address never waits on DNS.** A name is
+  allowed, but its lookup isn't bounded by the socket timeout.
