@@ -5,17 +5,21 @@
 //! default. Run them with `make test-integration`.
 //!
 //! The router runs in-process, logging in as `router`. The test side logs in
-//! as `admin`, so it can publish as any device and watch every topic. Each
+//! as `admin`, so it can publish as any device and watch every topic. Both
+//! connect over TLS with the dev stack's client certificates (`make
+//! dev-certs`), as everything does. Each
 //! test uses device IDs of its own, so tests don't see each other's data and
 //! nothing needs cleaning up between runs.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use router::app;
 use router::config::Config;
 use router::settings::Settings;
+use router::tls::TlsFiles;
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde_json::Value;
 use telemetry_spec::Timestamp;
@@ -37,6 +41,22 @@ static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 fn env(name: &str) -> String {
     std::env::var(name)
         .unwrap_or_else(|_| panic!("{name} is not set: run these with `make test-integration`"))
+}
+
+/// A file in the dev stack's throwaway certificates (`make dev-certs`).
+fn dev_cert(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../dev/certs")
+        .join(name)
+}
+
+/// The CA and a login's certificate and key.
+fn tls_files(login: &str) -> TlsFiles {
+    TlsFiles {
+        ca: dev_cert("ca.pem"),
+        cert: dev_cert(&format!("{login}.pem")),
+        key: dev_cert(&format!("{login}.key")),
+    }
 }
 
 /// A device or sensor ID that no other test or earlier run has used.
@@ -92,7 +112,7 @@ impl Bench {
             env("MQTT_PORT").parse().unwrap(),
         );
         options
-            .set_credentials("admin", env("MQTT_ADMIN_PASSWORD"))
+            .set_transport(tls_files("admin").transport().unwrap())
             .set_clean_session(true)
             .set_max_packet_size(1024 * 1024, 1024 * 1024);
         let (client, mut eventloop) = AsyncClient::new(options, 1_000);
@@ -217,7 +237,13 @@ impl RunningRouter {
             if let Some(value) = overrides.get(name) {
                 return Some(value.clone());
             }
+            let path = |file: &str| Some(dev_cert(file).to_str().unwrap().to_owned());
             match name {
+                // .env's paths are relative to the repo's root, and tests
+                // run from the crate's folder.
+                "MQTT_CA_FILE" => path("ca.pem"),
+                "MQTT_CERT_FILE" => path("router.pem"),
+                "MQTT_KEY_FILE" => path("router.key"),
                 "FIRMWARE_BASE_URL" => Some(FIRMWARE_BASE_URL.to_owned()),
                 "ROUTER_FLUSH_INTERVAL" => Some("200ms".to_owned()),
                 "ROUTER_HEALTH_INTERVAL" => Some("1s".to_owned()),
@@ -849,7 +875,7 @@ async fn forget_session(client_id: &str) {
         env("MQTT_PORT").parse().unwrap(),
     );
     options
-        .set_credentials("router", env("MQTT_ROUTER_PASSWORD"))
+        .set_transport(tls_files("router").transport().unwrap())
         .set_clean_session(true);
     let (client, mut eventloop) = AsyncClient::new(options, 10);
     let connected = async {

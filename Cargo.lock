@@ -1100,6 +1100,8 @@ dependencies = [
  "log",
  "router",
  "rumqttc",
+ "rustls",
+ "rustls-pki-types",
  "serde_json",
  "sigen-archive",
  "sigen-core",

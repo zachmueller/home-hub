@@ -9,14 +9,25 @@
 //! one in time is reported as failed and goes into the ring buffer. A
 //! message the broker did get but whose ack was lost is published twice,
 //! which the store's unique index absorbs.
+//!
+//! Like the firmware, it connects over TLS, trusts only the hub's CA, and
+//! logs in with its client certificate, whose common name is
+//! `sigen_inverter` (decision 58). There's no password.
 
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Once};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rumqttc::{Client, ConnectReturnCode, Event, LastWill, MqttOptions, Outgoing, Packet, QoS};
+use anyhow::{Context, ensure};
+use rumqttc::{
+    Client, ConnectReturnCode, Event, LastWill, MqttOptions, Outgoing, Packet, QoS,
+    TlsConfiguration, Transport,
+};
+use rustls_pki_types::pem::PemObject;
+use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use sigen_core::engine::Engine;
 use sigen_core::io::{Mqtt, PublishError};
 use telemetry_spec::{DeviceId, Topic};
@@ -55,14 +66,60 @@ enum Ack {
 /// Where the broker is and how to log in.
 #[derive(Clone, Debug)]
 pub struct MqttConfig {
-    /// The broker's host.
+    /// The broker's host. It's checked against the broker's certificate.
     pub host: String,
     /// Its port.
     pub port: u16,
-    /// The login, which is also the client ID: the device ID.
-    pub username: String,
-    /// The password.
-    pub password: String,
+    /// The client ID: the device ID. The login itself is the certificate's
+    /// common name.
+    pub client_id: String,
+    /// The CA and the device's certificate and key. `None` is plain TCP with
+    /// no login, which only a test that needs no broker uses.
+    pub tls: Option<TlsFiles>,
+}
+
+/// The three files a TLS client needs, all PEM.
+#[derive(Clone, Debug)]
+pub struct TlsFiles {
+    /// The CA to trust.
+    pub ca: PathBuf,
+    /// The device's certificate.
+    pub cert: PathBuf,
+    /// Its private key.
+    pub key: PathBuf,
+}
+
+impl TlsFiles {
+    /// `rumqttc`'s transport, with each file read and checked now.
+    fn transport(&self) -> anyhow::Result<Transport> {
+        static PROVIDER: Once = Once::new();
+        PROVIDER.call_once(|| {
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        });
+        let read = |path: &Path| {
+            std::fs::read(path).with_context(|| format!("reading {}", path.display()))
+        };
+        let ca = read(&self.ca)?;
+        ensure!(
+            CertificateDer::pem_slice_iter(&ca).any(|c| c.is_ok()),
+            "{} holds no certificate",
+            self.ca.display()
+        );
+        let cert = read(&self.cert)?;
+        ensure!(
+            CertificateDer::pem_slice_iter(&cert).any(|c| c.is_ok()),
+            "{} holds no certificate",
+            self.cert.display()
+        );
+        let key = read(&self.key)?;
+        PrivateKeyDer::from_pem_slice(&key)
+            .with_context(|| format!("{} holds no private key", self.key.display()))?;
+        Ok(Transport::Tls(TlsConfiguration::Simple {
+            ca,
+            alpn: None,
+            client_auth: Some((cert, key)),
+        }))
+    }
 }
 
 /// The engine's MQTT client.
@@ -75,12 +132,15 @@ pub struct SimMqtt {
 impl SimMqtt {
     /// Starts the client and its event thread. Events go to `events`. The
     /// Last Will is `offline`, retained, on the device's availability topic.
-    pub fn start(config: &MqttConfig, events: Sender<MqttEvent>) -> Self {
+    /// Fails only if a TLS file can't be read.
+    pub fn start(config: &MqttConfig, events: Sender<MqttEvent>) -> anyhow::Result<Self> {
         let device = DeviceId::new(sigen_core::DEVICE_ID).expect("a valid device ID");
         let availability = Topic::TelemetryAvailability(device).to_string();
-        let mut options = MqttOptions::new(&config.username, &config.host, config.port);
+        let mut options = MqttOptions::new(&config.client_id, &config.host, config.port);
+        if let Some(tls) = &config.tls {
+            options.set_transport(tls.transport()?);
+        }
         options
-            .set_credentials(&config.username, &config.password)
             .set_keep_alive(Duration::from_secs(15))
             .set_clean_session(true)
             // A small outbox, so the ring buffer holds the backlog.
@@ -146,11 +206,11 @@ impl SimMqtt {
                 }
             })
             .expect("a thread");
-        Self {
+        Ok(Self {
             client,
             connected,
             acks,
-        }
+        })
     }
 
     /// Whether the client is connected right now.

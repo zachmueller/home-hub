@@ -41,7 +41,7 @@ use sigen_archive::{Archive, parse_utc};
 use sigen_core::engine::Status;
 use sigen_core::modbus::Endpoint;
 use sigen_core::plan::{SampleRate, UnitIds};
-use sigen_sim::{MqttConfig, Sim, SimConfig};
+use sigen_sim::{MqttConfig, Sim, SimConfig, TlsFiles};
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
@@ -309,8 +309,12 @@ fn bench() {
         mqtt: MqttConfig {
             host: env("MQTT_HOST"),
             port: env("MQTT_PORT").parse().unwrap(),
-            username: "sigen_inverter".to_owned(),
-            password: env("MQTT_DEVICE_PASSWORD"),
+            client_id: "sigen_inverter".to_owned(),
+            tls: Some(TlsFiles {
+                ca: repo().join("dev/certs/ca.pem"),
+                cert: repo().join("dev/certs/sigen_inverter.pem"),
+                key: repo().join("dev/certs/sigen_inverter.key"),
+            }),
         },
         state_file: state.clone(),
         buffer_bytes: 6 * 1024 * 1024,

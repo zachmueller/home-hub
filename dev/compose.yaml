@@ -6,6 +6,8 @@
 #
 # No service bind-mounts files from the repo: config is copied into small
 # local images instead, so the stack works wherever the Docker daemon runs.
+# That includes the throwaway certificates from dev/make-certs.sh. Passwords
+# reach the containers as Compose secrets (files), as on the Pi.
 #
 # All images are multi-arch, so the same tags run on the Pi (arm64).
 
@@ -21,7 +23,8 @@ services:
     environment:
       POSTGRES_DB: ${PG_DATABASE:?set in .env}
       POSTGRES_USER: ${PG_OWNER_USER:?set in .env}
-      POSTGRES_PASSWORD: ${PG_OWNER_PASSWORD:?set in .env}
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_owner_password
+    secrets: [pg_owner_password]
     ports:
       - "127.0.0.1:${PG_PORT:?set in .env}:5432"
     volumes:
@@ -35,22 +38,20 @@ services:
       retries: 60
 
   mosquitto:
-    # eclipse-mosquitto plus the dev config: see mosquitto/Dockerfile.
-    build: ./mosquitto
+    # eclipse-mosquitto plus the dev config and certificates: see
+    # mosquitto/Dockerfile. TLS only, on 8883, and every client logs in with
+    # a client certificate.
+    build:
+      context: .
+      dockerfile: mosquitto/Dockerfile
     image: home-hub-dev/mosquitto
-    environment:
-      MQTT_ROUTER_PASSWORD: ${MQTT_ROUTER_PASSWORD:?set in .env}
-      MQTT_HOMEASSISTANT_PASSWORD: ${MQTT_HOMEASSISTANT_PASSWORD:?set in .env}
-      MQTT_ADMIN_PASSWORD: ${MQTT_ADMIN_PASSWORD:?set in .env}
-      MQTT_DEVICE_PASSWORD: ${MQTT_DEVICE_PASSWORD:?set in .env}
-      MQTT_DEV_DEVICES: ${MQTT_DEV_DEVICES:?set in .env}
     ports:
-      - "127.0.0.1:${MQTT_PORT:?set in .env}:1883"
+      - "127.0.0.1:${MQTT_PORT:?set in .env}:8883"
     volumes:
       - mosquitto-data:/mosquitto/data
     healthcheck:
-      # Passes only if the broker accepts a real login.
-      test: ["CMD-SHELL", "mosquitto_pub -h 127.0.0.1 -u admin -P \"$${MQTT_ADMIN_PASSWORD}\" -t dev/healthcheck -m ok"]
+      # Passes only if the broker accepts a real login, over verified TLS.
+      test: ["CMD-SHELL", "mosquitto_pub -h 127.0.0.1 -p 8883 --cafile /mosquitto/certs/ca.pem --cert /mosquitto/certs/admin.pem --key /mosquitto/certs/admin.key -t dev/healthcheck -m ok"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -63,13 +64,14 @@ services:
     image: home-hub-dev/grafana
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set in .env}
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
-      # Read by the provisioned data source.
+      # Read by the provisioned data source, which takes the analyst's
+      # password from its secret file.
       PG_DATABASE: ${PG_DATABASE:?set in .env}
-      PG_ANALYST_PASSWORD: ${PG_ANALYST_PASSWORD:?set in .env}
+    secrets: [grafana_admin_password, pg_analyst_password]
     ports:
       - "127.0.0.1:${GRAFANA_PORT:?set in .env}:3000"
     volumes:
@@ -92,14 +94,16 @@ services:
       dockerfile: router/Dockerfile
     image: home-hub-dev/router
     environment:
+      # The broker's certificate names `mosquitto`, which is what this checks
+      # it against. The router's certificate and the CA are in the image.
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      MQTT_ROUTER_PASSWORD: ${MQTT_ROUTER_PASSWORD:?set in .env}
+      MQTT_PORT: "8883"
       PG_HOST: timescaledb
       PG_PORT: "5432"
       PG_DATABASE: ${PG_DATABASE:?set in .env}
-      PG_ROUTER_PASSWORD: ${PG_ROUTER_PASSWORD:?set in .env}
+      PG_ROUTER_PASSWORD_FILE: /run/secrets/pg_router_password
       FIRMWARE_BASE_URL: ${FIRMWARE_BASE_URL:?set in .env}
+    secrets: [pg_router_password]
     mem_limit: 256m
     depends_on:
       mosquitto:
@@ -127,3 +131,15 @@ volumes:
   timescaledb-data:
   mosquitto-data:
   grafana-data:
+
+# Each comes from the .env value of the same name, copied into the container
+# as a file.
+secrets:
+  pg_owner_password:
+    environment: PG_OWNER_PASSWORD
+  pg_router_password:
+    environment: PG_ROUTER_PASSWORD
+  pg_analyst_password:
+    environment: PG_ANALYST_PASSWORD
+  grafana_admin_password:
+    environment: GRAFANA_ADMIN_PASSWORD

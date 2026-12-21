@@ -10,8 +10,10 @@
 //! - `--scan`: what rediscovery finds instead of sweeping a network
 //!   (default: just `--modbus`). All loopback.
 //! - `--mqtt`: the broker (default `MQTT_HOST`:`MQTT_PORT` from the
-//!   environment, which `make sim` takes from `.env`). It logs in as
-//!   `sigen_inverter` with `MQTT_DEVICE_PASSWORD`.
+//!   environment, which `make sim` takes from `.env`). It connects over TLS,
+//!   trusting `MQTT_CA_FILE`, and logs in as `sigen_inverter` with the
+//!   client certificate in `MQTT_DEVICE_CERT_FILE` and
+//!   `MQTT_DEVICE_KEY_FILE` (from `make dev-certs`).
 //! - `--state`: the "NVS" file holding the saved serial (default
 //!   `../data/sigen-sim/state.json`, next to the repo).
 //! - `--buffer-kb`: the ring buffer (default 6144, as on the ESP32).
@@ -28,7 +30,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use sigen_core::modbus::Endpoint;
 use sigen_core::plan::SampleRate;
-use sigen_sim::{MqttConfig, Sim, SimConfig};
+use sigen_sim::{MqttConfig, Sim, SimConfig, TlsFiles};
 
 fn endpoint(text: &str) -> Result<Endpoint> {
     let (host, port) = text
@@ -101,8 +103,12 @@ fn config(args: Vec<String>) -> Result<SimConfig> {
         mqtt: MqttConfig {
             host: mqtt.host,
             port: mqtt.port,
-            username: sigen_core::DEVICE_ID.to_owned(),
-            password: env("MQTT_DEVICE_PASSWORD")?,
+            client_id: sigen_core::DEVICE_ID.to_owned(),
+            tls: Some(TlsFiles {
+                ca: env("MQTT_CA_FILE")?.into(),
+                cert: env("MQTT_DEVICE_CERT_FILE")?.into(),
+                key: env("MQTT_DEVICE_KEY_FILE")?.into(),
+            }),
         },
         state_file: state,
         buffer_bytes: buffer_kb * 1024,
@@ -120,7 +126,7 @@ fn main() -> ExitCode {
             config.sample_rate,
             config.mqtt.host,
             config.mqtt.port,
-            config.mqtt.username
+            config.mqtt.client_id
         );
         let mut sim = Sim::new(&config)?;
         sim.run(&AtomicBool::new(false));

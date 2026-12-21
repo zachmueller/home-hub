@@ -20,4 +20,5 @@ datasources:
       maxIdleConns: 1
       connMaxLifetime: 14400
     secureJsonData:
-      password: ${PG_ANALYST_PASSWORD}
+      # A Compose secret, not an environment variable.
+      password: $__file{/run/secrets/pg_analyst_password}

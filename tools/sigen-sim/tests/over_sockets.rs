@@ -123,11 +123,12 @@ fn a_publish_fails_rather_than_queues_while_disconnected() {
         &MqttConfig {
             host: "127.0.0.1".to_owned(),
             port: 9,
-            username: "sigen_inverter".to_owned(),
-            password: "unused".to_owned(),
+            client_id: "sigen_inverter".to_owned(),
+            tls: None,
         },
         tx,
-    );
+    )
+    .unwrap();
     std::thread::sleep(Duration::from_millis(200));
     assert!(!mqtt.is_connected());
     let started = Instant::now();

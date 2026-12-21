@@ -31,7 +31,7 @@ use sigen_core::modbus::Endpoint;
 use sigen_core::plan::SampleRate;
 
 pub use board::{FileStore, FixedScanner, SimClock, SimSystem, TcpTransport, loopback};
-pub use mqtt::{MqttConfig, MqttEvent, SimMqtt};
+pub use mqtt::{MqttConfig, MqttEvent, SimMqtt, TlsFiles};
 
 /// The desktop's board.
 pub struct SimBoard;
@@ -81,7 +81,7 @@ impl Sim {
         loopback(&config.modbus)?;
         let scanner = FixedScanner::new(config.scan.clone())?;
         let (tx, events) = mpsc::channel();
-        let mqtt = SimMqtt::start(&config.mqtt, tx);
+        let mqtt = SimMqtt::start(&config.mqtt, tx)?;
         let mut core = Config::new(
             config.modbus.clone(),
             config.firmware_base_url.clone(),

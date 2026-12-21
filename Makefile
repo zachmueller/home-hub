@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: firmware-build firmware-image history-import test-import bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
+.PHONY: dev-certs firmware-build firmware-image history-import test-import bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -129,11 +129,14 @@ WITH_ENV = set -a && . ./.env && set +a &&
 .env: ## Create .env with random dev passwords (only if there isn't one)
 	./dev/make-env.sh
 
-dev-up: .env ## Start the local dev stack and apply migrations
+dev-certs: ## Make the dev stack's throwaway CA and certificates in dev/certs/ (only what's missing)
+	dev/make-certs.sh
+
+dev-up: .env dev-certs ## Start the local dev stack and apply migrations
 	$(COMPOSE_DEV) up -d --build --wait
 	$(WITH_ENV) $(CARGO) run --quiet -p migrate
 
-dev-up-ha: .env ## The same, plus Home Assistant
+dev-up-ha: .env dev-certs ## The same, plus Home Assistant
 	$(COMPOSE_DEV) --profile ha up -d --build --wait
 	$(WITH_ENV) $(CARGO) run --quiet -p migrate
 

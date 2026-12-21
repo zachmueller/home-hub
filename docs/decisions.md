@@ -1257,3 +1257,42 @@ certificates, for the Pi, the dev stack and the tests alike.
 - **It needs OpenSSL 3 or later**, and refuses macOS's LibreSSL, whose `ca`
   and date options differ. Its tests run in `make check`, so `make check`
   needs `openssl` 3 on the `PATH` too (Homebrew's is). Still no Docker.
+
+## 60. MQTT over TLS in the dev stack, the router and `sigen-sim` (security step 3)
+
+- **rustls with `aws-lc-rs`, not `ring`.** `security.md` proposed `ring` to
+  avoid a C build. But rustls 0.23.48 deprecated its `ring` provider (no
+  post-quantum key exchange), and `aws-lc-rs` builds in the arm64 image
+  without anything added. So the router and `sigen-sim` use rustls's
+  default provider, installed once at start-up, with `rumqttc`'s
+  `use-rustls-no-provider` so nothing else picks one.
+- **The broker's listener** (dev and Pi alike): 8883, `require_certificate
+  true`, `use_identity_as_username true`, `crlfile`, `tls_version tlsv1.2`
+  (the minimum). No `password_file`. Checked on Mosquitto 2.0.23: a client
+  certificate's common name becomes the username (`u'admin'` in the log),
+  the ACL's `%u` patterns apply to it, and a client with no certificate is
+  refused during the handshake.
+- **The router's TLS files** are `MQTT_CA_FILE`, `MQTT_CERT_FILE` and
+  `MQTT_KEY_FILE`, read and checked at start-up, before anything else
+  runs. `rumqttc` checks the broker's certificate against `MQTT_HOST`.
+- **`sigen-sim` always uses TLS**, with `sigen_inverter`'s certificate, as
+  the firmware will. `MqttConfig::tls` is `None` only in the socket test
+  that needs no broker.
+- **The dev stack bakes its certificates into its images** (the broker's,
+  and the router's in `dev/router/Dockerfile`), keeping the dev stack's
+  rule of no bind mounts. `make dev-certs` makes them, with a dev CA whose
+  key stays in `dev/certs/ca/`. The dev broker is on `127.0.0.1:18883`
+  (was 11883, plain). `.env`'s certificate paths are relative to the repo's
+  root, and the tests resolve them from there.
+- **Home Assistant takes TLS and its client certificate in the MQTT config
+  flow**, checked against Home Assistant 2026.12.3: the three files go up
+  through `/api/file_upload`, and the flow's `other_settings` take their
+  IDs (`set_ca_cert: custom`, `set_client_cert: true`), with no username or
+  password. With the right CA the entry is created and the broker logs
+  `u'homeassistant'`. With a CA that didn't sign the broker's certificate,
+  the flow fails with `cannot_connect`, so HA does verify it.
+- **The dev stack's passwords are Compose secrets too**: Postgres's owner,
+  Grafana's admin (`GF_SECURITY_ADMIN_PASSWORD__FILE`) and the data
+  source's `analyst` password (`$__file{…}`). Dev Postgres stays without
+  TLS: it's on loopback only, and Postgres's TLS is for the Pi's LAN
+  listener (decision 57).

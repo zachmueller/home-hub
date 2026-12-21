@@ -1,6 +1,7 @@
 #!/bin/sh
 # Sets up the dev Home Assistant without its UI: onboarding, a throwaway
-# owner login, and the MQTT integration on the dev broker. Run it after
+# owner login, and the MQTT integration on the dev broker, over TLS with the
+# `homeassistant` client certificate from `make dev-certs`. Run it after
 # `make dev-up-ha`. It's safe to run again.
 #
 # The login's password and a refresh token are written to
@@ -78,13 +79,27 @@ post /api/onboarding/core_config '{}' "$access" >/dev/null || true
 post /api/onboarding/analytics '{}' "$access" >/dev/null || true
 post /api/onboarding/integration "$(jq -nc --arg c "$client_id" '{client_id: $c, redirect_uri: $c}')" "$access" >/dev/null || true
 
+# upload <file>: hands a file to Home Assistant for a config flow's file
+# field, and prints the ID the flow takes instead of the file.
+upload() {
+    curl -sf -X POST "$base/api/file_upload" -H "Authorization: Bearer $access" \
+        -F "file=@$1" | jq -r .file_id
+}
+
 entries=$(curl -sf "$base/api/config/config_entries/entry?domain=mqtt" -H "Authorization: Bearer $access" | jq length)
 if [ "$entries" = 0 ]; then
+    # The broker's certificate names `mosquitto`, the name it has on the
+    # Compose network. There's no username or password: the certificate's
+    # common name is the login.
+    ca=$(upload dev/certs/ca.pem)
+    cert=$(upload dev/certs/homeassistant.pem)
+    key=$(upload dev/certs/homeassistant.key)
     flow=$(post /api/config/config_entries/flow '{"handler": "mqtt"}' "$access" | jq -r .flow_id)
-    result=$(post "/api/config/config_entries/flow/$flow" "$(jq -nc --arg p "$MQTT_HOMEASSISTANT_PASSWORD" \
-        '{broker: "mosquitto", port: 1883, username: "homeassistant", password: $p,
-          other_settings: {set_client_cert: false, set_ca_cert: "off"}}')" "$access" | jq -r .type)
-    [ "$result" = create_entry ] || { echo "ha-setup: adding MQTT gave $result" >&2; exit 1; }
-    echo "ha-setup: added the MQTT integration" >&2
+    result=$(post "/api/config/config_entries/flow/$flow" "$(jq -nc --arg ca "$ca" --arg cert "$cert" --arg key "$key" \
+        '{broker: "mosquitto", port: 8883,
+          other_settings: {set_client_cert: true, client_cert: $cert, client_key: $key,
+                           set_ca_cert: "custom", certificate: $ca, transport: "tcp"}}')" "$access" | jq -c '{type, errors}')
+    [ "$(echo "$result" | jq -r .type)" = create_entry ] || { echo "ha-setup: adding MQTT gave $result" >&2; exit 1; }
+    echo "ha-setup: added the MQTT integration, over TLS" >&2
 fi
 echo "ha-setup: ready on $base" >&2
