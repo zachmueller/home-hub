@@ -1,0 +1,20 @@
+[package]
+name = "sigen-archive"
+version = "0.1.0"
+description = "Reads the old Sigenergy logger's raw register archive, decoding it with sigen-core"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+flate2 = "1"
+serde_json = "1"
+# To check a manifest's block plan fingerprint against sigen-core's plan.
+sha1_smol = "1"
+sigen-core = { path = "../../devices/sigen-core" }
+time = { version = "0.3", default-features = false, features = ["std"] }
+

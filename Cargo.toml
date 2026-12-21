@@ -6,6 +6,7 @@ members = [
     "router",
     "telemetry-spec",
     "tools/acl-gen",
+    "tools/sigen-archive",
     "tools/migrate",
 ]
 # The ESP32 app has its own target and toolchain, so it stays outside the

@@ -665,3 +665,30 @@ no events. So:
   points at `modbus_host` in `sensor_text` instead.
 
 No spec change was needed: it's an ordinary numeric reading.
+
+## 38. The archive reader is its own crate, and decodes nothing itself (WP6)
+
+`tools/sigen-archive` reads the old logger's `.bin.gz` files and daily
+manifests into records of raw blocks, indexed like `sigen_core::plan::BLOCKS`,
+so `Field::value` and the `Publisher` work on them unchanged. It isn't in
+`sigen-core` because it needs gzip and file I/O, which the ESP32 build
+shouldn't carry.
+
+- **It refuses what `decode.py` refuses**, and a little more: a manifest
+  whose format isn't `sigen-raw-1`, a plan fingerprint other than `08c047b8`
+  (checked against `plan_spec` plus SHA-1, so a change to `sigen-core`'s
+  plan fails too), a file whose name carries another plan, and a block that
+  isn't one of `sigen-core`'s. A record whose bitmask names a block the
+  plan doesn't have is an error. `decode.py` ignores the unknown bit and so
+  would misread the rest of the file.
+- **A torn last record ends the file**, as in `decode.py`. A gzip error is
+  an error.
+- **Files pair with the manifest of the same local date**, which is how
+  `log.py` writes them. A file holds the records from its first one until
+  the next file's first one, so a range of time is found by reading only
+  the first record of each file near it.
+- **The archive starts on 2026-08-14, not 2026-09-11** as the decommission
+  note says. The manifests from 2026-08-15 to 2026-09-04 have an identity
+  `error` instead of the model, serial and firmware (the old logger
+  restarted during an outage, FINDINGS 22), and 2026-09-04 has a device
+  outage of about 16 hours. The import has to cope with both.
