@@ -605,3 +605,38 @@ The note gives the timings. These are the details it leaves open:
   the interval the latency readings are left out.
 - **Health goes out in the first tick of each UTC minute**, after the first
   minute since boot.
+
+## 36. The firmware's main loop (WP5)
+
+`sigen_core::engine::Engine` is the whole of the firmware's logic, driven by
+the device's loop: it calls `step()`, sleeps for the time it returns, feeds
+the watchdog, and passes MQTT events in. Details the note leaves open:
+
+- **The SNTP gate stops polling, not the broker connection.** Until the
+  clock syncs nothing is read from the inverter, so no message can exist
+  with a bad time. Availability (`online`) still goes out when MQTT
+  connects, since it carries no time.
+- **The sample time is when the tick's reads start**, after any
+  rediscovery sweep on that tick.
+- **The tick schedule moves on after a stall** of more than 5s (the old
+  logger's `max_lag_s`) rather than firing every missed tick back to back.
+  Ticks keep counting, so the slow blocks keep their offsets.
+- **Live first, then the backlog.** While MQTT is connected a message is
+  published at once, even with a backlog waiting. The backlog is replayed
+  oldest first, one message every 50ms (20 a second), each with its own
+  `ts`. The router doesn't route a message more than 30s old to Home
+  Assistant, so replayed data is stored but not shown as current. A replay
+  that fails is kept and retried a second later.
+- **`Mqtt::publish` must fail when the client isn't connected**, not queue,
+  so the ring buffer is the only place telemetry waits. WP7's `esp-mqtt`
+  wrapper has to check the connection state itself, since `esp-mqtt`'s
+  enqueue accepts messages while disconnected.
+- **Static values go out after every MQTT connect** too (spec: "once after
+  connecting"), as well as after each Modbus connect. `reset_reason` goes
+  out only in the first static message after boot, so a broker reconnect
+  can't be mistaken for a reset.
+- **A rediscovery sweep blocks the loop** for as long as it takes, so WP7's
+  watchdog timeout, or its scanner, has to allow for it.
+- **`Engine::status()`** reports when data last arrived and how many
+  messages have been published, which is what WP7 needs to decide when to
+  mark a new OTA image valid. The decision itself is WP7's.

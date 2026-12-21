@@ -30,7 +30,7 @@ pub trait Scanner {
 }
 
 /// Persistent settings (NVS). The configured host and the sample rate are
-/// read once at boot into the engine's config. This is what's read
+/// read once at boot into [`crate::engine::Config`]. This is what's read
 /// and written while running.
 pub trait Store {
     /// The inverter's serial number, saved after the first successful

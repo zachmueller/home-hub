@@ -21,10 +21,13 @@
 //! | Static, and Resilience (device health) | [`sensors`], [`health`] |
 //! | Resilience (degraded mode, rediscovery, recycle, backoff) | [`link`], [`rediscover`] |
 //! | (the traits for every clock, socket and storage call) | [`io`] |
+//! | Firmware (OTA command), and Resilience (the main loop) | [`command`], [`engine`] |
 
 #![deny(missing_docs)]
 
 pub mod buffer;
+pub mod command;
+pub mod engine;
 pub mod fields;
 pub mod health;
 pub mod io;

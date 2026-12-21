@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use telemetry_spec::OtaCommand;
 
+use crate::engine::Board;
 use crate::fields::{Field, by_sensor_id};
 use crate::io::{Clock, Mqtt, OtaState, PublishError, Scanner, Store, System};
 use crate::modbus::{Endpoint, Transport};
@@ -474,6 +475,14 @@ impl FakeScanner {
         }
     }
 
+    /// Finds `found` from now on.
+    pub fn set(&self, found: Vec<Endpoint>) {
+        for endpoint in &found {
+            assert_eq!(endpoint.host, "127.0.0.1", "fakes are on loopback only");
+        }
+        *self.found.borrow_mut() = found;
+    }
+
     /// How many sweeps it's done.
     pub fn scans(&self) -> usize {
         self.scans.get()
@@ -603,6 +612,20 @@ impl System for FakeSystem {
         self.started.borrow_mut().push(command.clone());
         Ok(())
     }
+}
+
+/// A [`Board`] made of the fakes in this module, with a `Vec` for the ring
+/// buffer.
+pub struct FakeBoard;
+
+impl Board for FakeBoard {
+    type Clock = FakeClock;
+    type Transport = FakeNetwork;
+    type Scanner = FakeScanner;
+    type Mqtt = FakeMqtt;
+    type Store = FakeStore;
+    type System = FakeSystem;
+    type Buffer = Vec<u8>;
 }
 
 #[cfg(test)]
