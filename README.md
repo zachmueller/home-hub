@@ -28,7 +28,7 @@ Early. The pieces below are being built in order, and most don't exist yet.
 | `db/` | Numbered SQL migrations |
 | `deploy/` | Config for the Pi: Compose, Mosquitto, Postgres, nginx, Home Assistant |
 | `dev/` | A local Compose stack for development |
-| `docs/` | Decisions, open questions, the cutover runbook and sizing |
+| `docs/` | The spec (`spec.md`), decisions, open questions, the cutover runbook and sizing |
 
 ## Working on it
 

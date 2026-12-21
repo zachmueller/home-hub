@@ -191,3 +191,31 @@ on.
 `make test-db` starts a fresh TimescaleDB container, runs every migration,
 and checks the policies, chunk intervals and role rights. It's marked
 `#[ignore]`, so `make check` stays fast and works without Docker.
+
+## 18. Answers to the first round of open questions (2026-12-21)
+
+Zach answered all seven. The design notes and `docs/spec.md` were updated to
+match.
+
+1. **Availability reaches Home Assistant on `ha/<device_id>/availability`**,
+   retained, with the same `online`/`offline` payload, and every Discovery
+   config names it as its `availability_topic`. This doesn't loosen the rule
+   that HA only gets an allowlisted, throttled subset of sensor data: it is
+   one small message per device when it connects or drops.
+   `telemetry_spec::Topic::HaAvailability` builds and parses it.
+2. **The router forwards an OTA command in the same wrapped form**,
+   `{"ota": {…}}`, to `cmd/<device_id>/ota`. The device parses it with the
+   same `telemetry_spec::Command` type.
+3. **The spec is published as `docs/spec.md`.** The design note stays the
+   source of truth: change it there first, then copy it across.
+4. **`db_rows_per_day` is `sum(count)` over the last 24 hours of
+   `readings_1m`.** Migration 0005 grants `router` `SELECT` on that view. It
+   still can't read the raw readings.
+5. **The router may read `homeassistant/#`**, so it can find and clear the
+   Discovery configs it published before. `acl-gen` (WP4) generates that rule.
+6. **The default `time` index stays** as the store note has it. The WP6 sizing
+   report measures its share of the open chunk, and it's dropped in a new
+   migration if that's large.
+7. **Colima now shares the repo's parent folder with its VM**, so the Pi's
+   `deploy/` stack can be rehearsed on the Mac with its bind mounts. The dev
+   stack still copies its config into images, so it doesn't depend on that.

@@ -405,10 +405,28 @@ async fn check_router(port: u16, password: &str) {
         .await
         .unwrap();
 
-    // It adds rows, and that's all: no reading the data back, no changing or
-    // removing it, and no schema changes.
+    // The one thing it may read back: the one-minute rollup, for the
+    // `db_rows_per_day` health metric.
+    let rows_per_day: i64 = router
+        .query_one(
+            "SELECT coalesce(sum(count), 0)::bigint FROM readings_1m
+             WHERE bucket > '2026-12-19T00:00:00Z'::timestamptz - INTERVAL '24 hours'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(rows_per_day, 1, "the duplicate must not be counted");
+
+    // Beyond that it adds rows, and that's all: no reading the raw data back,
+    // no changing or removing it, and no schema changes.
     for sql in [
         "SELECT count(*) FROM sensor_readings",
+        "SELECT count(*) FROM readings",
+        "SELECT count(*) FROM readings_1h",
+        "SELECT count(*) FROM sensor_text",
+        "SELECT count(*) FROM commands",
+        "SELECT count(*) FROM rejected_messages",
         "UPDATE sensor_readings SET value = 0",
         "DELETE FROM sensor_readings",
         "TRUNCATE sensor_readings",

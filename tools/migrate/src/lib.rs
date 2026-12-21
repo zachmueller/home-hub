@@ -49,6 +49,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(2, "0002_compression_and_retention"),
     migration!(3, "0003_continuous_aggregates"),
     migration!(4, "0004_roles"),
+    migration!(5, "0005_router_reads_readings_1m"),
 ];
 
 /// The roles whose passwords this tool manages. They're created by a

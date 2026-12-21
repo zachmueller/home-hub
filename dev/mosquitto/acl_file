@@ -13,6 +13,8 @@ topic write telemetry/hub/#
 topic read telemetry/#
 topic read ha/+/set
 topic read cmd/#
+# To find the Discovery configs it published before, and clear stale ones.
+topic read homeassistant/#
 # One line per guarded device.
 topic write cmd/sigen_inverter/#
 

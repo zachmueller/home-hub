@@ -5,7 +5,8 @@
 use std::fmt;
 use std::str::FromStr;
 
-/// The payload of `telemetry/<device_id>/availability`.
+/// The payload of `telemetry/<device_id>/availability`, and of the router's
+/// copy for Home Assistant on `ha/<device_id>/availability`.
 ///
 /// A device sets [`Availability::Offline`] as its MQTT Last Will and publishes
 /// [`Availability::Online`] (retained) after connecting. The payload is the

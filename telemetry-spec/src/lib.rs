@@ -1,10 +1,10 @@
 //! The home hub's MQTT topic and payload contract, as code.
 //!
 //! Every device's firmware and the router use this crate, so they can't
-//! disagree about a topic name or a payload field. The written spec ("Home
-//! telemetry: MQTT topic and payload spec") is still the contract: this crate
-//! implements it and doesn't extend it. Each public item's docs name the spec
-//! section it implements, as `Spec: *Section*`.
+//! disagree about a topic name or a payload field. The written spec
+//! (`docs/spec.md` in this repo) is still the contract: this crate implements
+//! it and doesn't extend it. Each public item's docs name the spec section it
+//! implements, as `Spec: *Section*`.
 //!
 //! | Spec section | Here |
 //! |---|---|

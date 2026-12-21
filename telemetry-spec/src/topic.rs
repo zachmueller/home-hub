@@ -158,6 +158,11 @@ pub enum Topic {
     /// republishes for Home Assistant. Retained.
     HaState(DeviceId),
 
+    /// `ha/<device_id>/availability`: the router's copy of the device's
+    /// availability, on a topic Home Assistant can read. Retained. Every
+    /// Discovery config names it as its `availability_topic`.
+    HaAvailability(DeviceId),
+
     /// `ha/<device_id>/set`: commands from Home Assistant for a guarded
     /// device, which the router validates, logs and forwards. Never retained.
     HaSet(DeviceId),
@@ -192,6 +197,7 @@ impl Topic {
             Self::TelemetryState(id)
             | Self::TelemetryAvailability(id)
             | Self::HaState(id)
+            | Self::HaAvailability(id)
             | Self::HaSet(id) => id,
             Self::HaDiscovery { device_id, .. } | Self::Command { device_id, .. } => device_id,
         }
@@ -201,7 +207,10 @@ impl Topic {
     /// the table's *Retained* column.
     pub fn retained(&self) -> bool {
         match self {
-            Self::TelemetryAvailability(_) | Self::HaState(_) | Self::HaDiscovery { .. } => true,
+            Self::TelemetryAvailability(_)
+            | Self::HaState(_)
+            | Self::HaAvailability(_)
+            | Self::HaDiscovery { .. } => true,
             Self::TelemetryState(_) | Self::HaSet(_) | Self::Command { .. } => false,
         }
     }
@@ -213,6 +222,7 @@ impl fmt::Display for Topic {
             Self::TelemetryState(id) => write!(f, "telemetry/{id}/state"),
             Self::TelemetryAvailability(id) => write!(f, "telemetry/{id}/availability"),
             Self::HaState(id) => write!(f, "ha/{id}/state"),
+            Self::HaAvailability(id) => write!(f, "ha/{id}/availability"),
             Self::HaSet(id) => write!(f, "ha/{id}/set"),
             Self::HaDiscovery {
                 component,
@@ -244,6 +254,7 @@ impl FromStr for Topic {
             ["telemetry", device, "state"] => Ok(Self::TelemetryState(id(device)?)),
             ["telemetry", device, "availability"] => Ok(Self::TelemetryAvailability(id(device)?)),
             ["ha", device, "state"] => Ok(Self::HaState(id(device)?)),
+            ["ha", device, "availability"] => Ok(Self::HaAvailability(id(device)?)),
             ["ha", device, "set"] => Ok(Self::HaSet(id(device)?)),
             ["homeassistant", component, device, object, "config"] => Ok(Self::HaDiscovery {
                 component: id(component)?,
@@ -286,6 +297,11 @@ mod tests {
                 true,
             ),
             (Topic::HaState(device()), "ha/sigen_inverter/state", true),
+            (
+                Topic::HaAvailability(device()),
+                "ha/sigen_inverter/availability",
+                true,
+            ),
             (
                 Topic::HaDiscovery {
                     component: HaComponent::new("sensor").unwrap(),
@@ -365,7 +381,7 @@ mod tests {
             "telemetry/sigen_inverter/other",
             "telemetry/sigen_inverter/state/extra",
             "ha/sigen_inverter",
-            "ha/sigen_inverter/availability",
+            "ha/sigen_inverter/other",
             "homeassistant/sensor/sigen_inverter/pv_power_w",
             "homeassistant/sensor/sigen_inverter/pv_power_w/state",
             "homeassistant/sensor/pv_power_w/config",
