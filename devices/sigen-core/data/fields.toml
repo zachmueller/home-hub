@@ -1,0 +1,496 @@
+# The rename table: every field the inverter firmware publishes, and how.
+#
+# Copied from the "Registers and sample rates" tables of the design note
+# "Migrate Sigenergy logger to ESP32". build.rs checks each row against
+# regmap.json and the block plan, and generates the Rust table from it.
+# `make export-mapping` writes the same table as fields.json, for the
+# history import.
+#
+# Each row:
+#   sensor_id     the published name (spec: Naming)
+#   key, address  the old register key and its address, which must agree
+#                 with regmap.json
+#   factor        unit factor applied after the gain: 1000 turns kW into W
+#                 and kWh into Wh. Default 1.
+#   tier          fast, state, medium, slow, config or static
+#   mode          medium tier only: mean or last over each 10s window
+#   value_labels  enums only: code -> label, stored once in the series table
+#
+# Text registers (STRING in regmap.json) go in the payload's `states`, and
+# everything else in `readings`.
+#
+# Adding a row is an additive change. Renaming a sensor_id once it's live
+# needs the series table updated too (spec: Naming).
+
+# --- Fast: every sample ------------------------------------------------------
+
+[[field]]
+sensor_id = "grid_power_w"
+key = "plant_grid_sensor_active_power"
+address = 30005
+factor = 1000
+tier = "fast"
+
+[[field]]
+sensor_id = "load_power_w"
+key = "plant_general_load_power"
+address = 30282
+factor = 1000
+tier = "fast"
+
+[[field]]
+sensor_id = "battery_power_w"
+key = "plant_ess_power"
+address = 30037
+factor = 1000
+tier = "fast"
+
+[[field]]
+sensor_id = "pv_power_w"
+key = "plant_sigen_photovoltaic_power"
+address = 30035
+factor = 1000
+tier = "fast"
+
+[[field]]
+sensor_id = "battery_soc_pct"
+key = "plant_ess_soc"
+address = 30014
+tier = "fast"
+
+[[field]]
+sensor_id = "pv1_voltage_v"
+key = "inverter_pv1_voltage"
+address = 31027
+tier = "fast"
+
+[[field]]
+sensor_id = "pv2_voltage_v"
+key = "inverter_pv2_voltage"
+address = 31029
+tier = "fast"
+
+[[field]]
+sensor_id = "pv3_voltage_v"
+key = "inverter_pv3_voltage"
+address = 31031
+tier = "fast"
+
+[[field]]
+sensor_id = "pv4_voltage_v"
+key = "inverter_pv4_voltage"
+address = 31033
+tier = "fast"
+
+[[field]]
+sensor_id = "pv1_current_a"
+key = "inverter_pv1_current"
+address = 31028
+tier = "fast"
+
+[[field]]
+sensor_id = "pv2_current_a"
+key = "inverter_pv2_current"
+address = 31030
+tier = "fast"
+
+[[field]]
+sensor_id = "pv3_current_a"
+key = "inverter_pv3_current"
+address = 31032
+tier = "fast"
+
+[[field]]
+sensor_id = "pv4_current_a"
+key = "inverter_pv4_current"
+address = 31034
+tier = "fast"
+
+# --- State and alarms: on change, plus a 60s heartbeat -----------------------
+
+[[field]]
+sensor_id = "run_state"
+key = "plant_running_state"
+address = 30051
+tier = "state"
+value_labels = { "0" = "standby", "1" = "running", "2" = "fault", "3" = "shutdown", "7" = "environmental abnormality" }
+
+[[field]]
+sensor_id = "grid_mode"
+key = "plant_on_off_grid_status"
+address = 30009
+tier = "state"
+value_labels = { "0" = "on-grid", "1" = "off-grid (auto)", "2" = "off-grid (manual)" }
+
+[[field]]
+sensor_id = "ems_work_mode"
+key = "plant_ems_work_mode"
+address = 30003
+tier = "state"
+value_labels = { "0" = "max self-consumption", "1" = "AI", "2" = "TOU", "5" = "full feed-in", "6" = "VPP", "7" = "remote EMS", "9" = "custom" }
+
+# Boolean: 0 not connected, 1 connected.
+[[field]]
+sensor_id = "grid_sensor_connected"
+key = "plant_grid_sensor_status"
+address = 30004
+tier = "state"
+
+# Raw alarm bitmasks. Bit meanings are in regmap.json's alarm_codes.
+[[field]]
+sensor_id = "plant_alarm1"
+key = "plant_general_alarm1"
+address = 30027
+tier = "state"
+
+[[field]]
+sensor_id = "plant_alarm2"
+key = "plant_general_alarm2"
+address = 30028
+tier = "state"
+
+[[field]]
+sensor_id = "plant_alarm3"
+key = "plant_general_alarm3"
+address = 30029
+tier = "state"
+
+[[field]]
+sensor_id = "plant_alarm4"
+key = "plant_general_alarm4"
+address = 30030
+tier = "state"
+
+[[field]]
+sensor_id = "plant_alarm5"
+key = "plant_general_alarm5"
+address = 30072
+tier = "state"
+
+[[field]]
+sensor_id = "plant_alarm6"
+key = "plant_general_alarm6"
+address = 30280
+tier = "state"
+
+[[field]]
+sensor_id = "plant_alarm7"
+key = "plant_general_alarm7"
+address = 30281
+tier = "state"
+
+# From the 60s battery block, so checked every 60s.
+[[field]]
+sensor_id = "inverter_alarm1"
+key = "inverter_alarm1"
+address = 30605
+tier = "state"
+
+[[field]]
+sensor_id = "inverter_alarm2"
+key = "inverter_alarm2"
+address = 30606
+tier = "state"
+
+[[field]]
+sensor_id = "inverter_alarm3"
+key = "inverter_alarm3"
+address = 30607
+tier = "state"
+
+[[field]]
+sensor_id = "inverter_alarm4"
+key = "inverter_alarm4"
+address = 30608
+tier = "state"
+
+[[field]]
+sensor_id = "inverter_alarm5"
+key = "inverter_alarm5"
+address = 30609
+tier = "state"
+
+# --- Medium: the 10s mean, or the last value ---------------------------------
+
+[[field]]
+sensor_id = "grid_frequency_hz"
+key = "inverter_grid_frequency"
+address = 31002
+tier = "medium"
+mode = "mean"
+
+# Single phase, so phase A only.
+[[field]]
+sensor_id = "grid_voltage_v"
+key = "inverter_phase_a_voltage"
+address = 31011
+tier = "medium"
+mode = "mean"
+
+[[field]]
+sensor_id = "grid_current_a"
+key = "inverter_phase_a_current"
+address = 31017
+tier = "medium"
+mode = "mean"
+
+# Read as S16 (quirk 5): build.rs applies the override.
+[[field]]
+sensor_id = "power_factor"
+key = "inverter_power_factor"
+address = 31023
+tier = "medium"
+mode = "mean"
+
+[[field]]
+sensor_id = "pcs_temp_c"
+key = "inverter_pcs_internal_temperature"
+address = 31003
+tier = "medium"
+mode = "last"
+
+[[field]]
+sensor_id = "battery_cell_temp_c"
+key = "plant_ess_average_cell_temperature"
+address = 30286
+tier = "medium"
+mode = "last"
+
+[[field]]
+sensor_id = "battery_max_charge_w"
+key = "plant_ess_available_max_charging_power"
+address = 30047
+factor = 1000
+tier = "medium"
+mode = "last"
+
+[[field]]
+sensor_id = "battery_max_discharge_w"
+key = "plant_ess_available_max_discharging_power"
+address = 30049
+factor = 1000
+tier = "medium"
+mode = "last"
+
+[[field]]
+sensor_id = "insulation_resistance_mohm"
+key = "inverter_insulation_resistance"
+address = 31037
+tier = "medium"
+mode = "last"
+
+# --- Slow: every 60s ----------------------------------------------------------
+
+# Lifetime counters: U64, gain 100, in kWh. Published in Wh as f64.
+[[field]]
+sensor_id = "pv_energy_total_wh"
+key = "plant_accumulated_pv_energy"
+address = 30088
+factor = 1000
+tier = "slow"
+
+[[field]]
+sensor_id = "load_energy_total_wh"
+key = "plant_accumulated_consumed_energy"
+address = 30094
+factor = 1000
+tier = "slow"
+
+[[field]]
+sensor_id = "battery_charge_energy_total_wh"
+key = "plant_accumulated_battery_charge_energy"
+address = 30200
+factor = 1000
+tier = "slow"
+
+[[field]]
+sensor_id = "battery_discharge_energy_total_wh"
+key = "plant_accumulated_battery_discharge_energy"
+address = 30204
+factor = 1000
+tier = "slow"
+
+[[field]]
+sensor_id = "grid_import_energy_total_wh"
+key = "plant_accumulated_grid_import_energy"
+address = 30216
+factor = 1000
+tier = "slow"
+
+[[field]]
+sensor_id = "grid_export_energy_total_wh"
+key = "plant_accumulated_grid_export_energy"
+address = 30220
+factor = 1000
+tier = "slow"
+
+[[field]]
+sensor_id = "pv_energy_today_wh"
+key = "plant_pv_total_daily_generation"
+address = 30272
+factor = 1000
+tier = "slow"
+
+[[field]]
+sensor_id = "load_energy_today_wh"
+key = "plant_daily_consumed_energy"
+address = 30092
+factor = 1000
+tier = "slow"
+
+[[field]]
+sensor_id = "battery_soh_pct"
+key = "plant_ess_soh"
+address = 30087
+tier = "slow"
+
+# The rest of the slow tier comes from the 60s battery block.
+[[field]]
+sensor_id = "battery_cell_voltage_v"
+key = "inverter_ess_average_cell_voltage"
+address = 30604
+tier = "slow"
+
+[[field]]
+sensor_id = "battery_cell_voltage_max_v"
+key = "inverter_ess_maximum_battery_cell_voltage"
+address = 30622
+tier = "slow"
+
+[[field]]
+sensor_id = "battery_cell_voltage_min_v"
+key = "inverter_ess_minimum_battery_cell_voltage"
+address = 30623
+tier = "slow"
+
+[[field]]
+sensor_id = "battery_temp_max_c"
+key = "inverter_ess_maximum_battery_temperature"
+address = 30620
+tier = "slow"
+
+[[field]]
+sensor_id = "battery_temp_min_c"
+key = "inverter_ess_minimum_battery_temperature"
+address = 30621
+tier = "slow"
+
+[[field]]
+sensor_id = "battery_available_charge_wh"
+key = "inverter_ess_available_battery_charge_energy"
+address = 30595
+factor = 1000
+tier = "slow"
+
+[[field]]
+sensor_id = "battery_available_discharge_wh"
+key = "inverter_ess_available_battery_discharge_energy"
+address = 30597
+factor = 1000
+tier = "slow"
+
+# --- Config: read every 300s, published on change plus a daily heartbeat -----
+#
+# Unset limits read as all-ones, the "no value" marker, so they're left out.
+
+# Boolean: 0 disabled, 1 enabled.
+[[field]]
+sensor_id = "remote_ems_enabled"
+key = "plant_remote_ems_enable"
+address = 40029
+tier = "config"
+
+# The note gives no labels for this one. These are regmap.json's
+# RemoteEMSControlMode enum, in the same style as the other labels.
+[[field]]
+sensor_id = "remote_ems_mode"
+key = "plant_remote_ems_control_mode"
+address = 40031
+tier = "config"
+value_labels = { "0" = "PCS remote control", "1" = "standby", "2" = "max self-consumption", "3" = "charge, grid first", "4" = "charge, PV first", "5" = "discharge, PV first", "6" = "discharge, ESS first", "7" = "reserved", "8" = "V2G" }
+
+[[field]]
+sensor_id = "battery_charge_limit_w"
+key = "plant_ess_max_charging_limit"
+address = 40032
+factor = 1000
+tier = "config"
+
+[[field]]
+sensor_id = "battery_discharge_limit_w"
+key = "plant_ess_max_discharging_limit"
+address = 40034
+factor = 1000
+tier = "config"
+
+[[field]]
+sensor_id = "pv_power_limit_w"
+key = "plant_pv_max_power_limit"
+address = 40036
+factor = 1000
+tier = "config"
+
+# regmap.json gives these two no unit. They have gain 1000 like the kW limits
+# beside them, so they're taken as kW too.
+[[field]]
+sensor_id = "grid_export_limit_w"
+key = "plant_grid_point_maximum_export_limitation"
+address = 40038
+factor = 1000
+tier = "config"
+
+[[field]]
+sensor_id = "grid_import_limit_w"
+key = "plant_grid_maximum_import_limitation"
+address = 40040
+factor = 1000
+tier = "config"
+
+[[field]]
+sensor_id = "backup_soc_pct"
+key = "plant_backup_soc"
+address = 40046
+tier = "config"
+
+[[field]]
+sensor_id = "charge_cutoff_soc_pct"
+key = "plant_charge_cut_off_soc"
+address = 40047
+tier = "config"
+
+[[field]]
+sensor_id = "discharge_cutoff_soc_pct"
+key = "plant_discharge_cut_off_soc"
+address = 40048
+tier = "config"
+
+# --- Static: at boot, after each reconnect and on change ---------------------
+#
+# The firmware's own firmware_version and ota_state, and the other values
+# that don't come from a register, are in src/sensors.rs.
+
+[[field]]
+sensor_id = "model"
+key = "inverter_model_type"
+address = 30500
+tier = "static"
+
+[[field]]
+sensor_id = "serial_number"
+key = "inverter_serial_number"
+address = 30515
+tier = "static"
+
+[[field]]
+sensor_id = "inverter_firmware"
+key = "inverter_machine_firmware_version"
+address = 30525
+tier = "static"
+
+# Numeric, so it goes in readings.
+[[field]]
+sensor_id = "battery_rated_capacity_wh"
+key = "plant_ess_rated_energy_capacity"
+address = 30083
+factor = 1000
+tier = "static"

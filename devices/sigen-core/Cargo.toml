@@ -1,0 +1,26 @@
+[package]
+name = "sigen-core"
+version = "0.1.0"
+description = "The Sigenergy inverter firmware's logic, with no I/O: decoding, scheduling, publishing, buffering and the resilience state machines"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The firmware (firmware/sigen-esp32) builds this crate for the ESP32 too, so
+# keep the dependencies small and free of I/O.
+[dependencies]
+log = "0.4"
+serde_json = "1"
+telemetry-spec = { path = "../../telemetry-spec" }
+
+[build-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+
+[dev-dependencies]
+# Only to check the block plan's fingerprint against the old logger's.
+sha1_smol = "1"

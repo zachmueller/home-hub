@@ -1,0 +1,24 @@
+Where the files in this folder came from.
+
+regmap.json
+    Copied unchanged from the old logger repo, sigen-modbus-logger, at commit
+    94e8c8e6c5a991ea62ed2ad61adfefeaee488b73 (HEAD when copied, 2026-12-21).
+    The file was last changed there in 0415954da72621fe93ec17b5bcae77cbd6026bec.
+    SHA-256: c72454bfdef7c0d6c069136303daba9b2af937bef8de2c67024a921881a7d2eb
+
+    The old repo generated it from
+    custom_components/sigen/modbusregisterdefinitions.py in
+    TypQxQ/Sigenergy-Local-Modbus, a Home Assistant integration, which is MIT
+    licensed. Its licence travels with the file, in REGMAP-LICENSE.
+
+    Register addresses, data types, gains, units and descriptions come from
+    there. The block plan (build.rs) and the decode quirks (src/regmap.rs) come
+    from the old repo's log.py and lib.py at the same commit.
+
+    The old block plan's fingerprint (log.py plan_hash) is 08c047b8 at 0.5Hz,
+    the cadence the archive was captured at, and 92297987 at 1Hz. The test
+    `block_plan_matches_the_old_logger` checks both.
+
+fields.toml
+    Written for this repo: the rename table, copied from the "Registers and
+    sample rates" tables of the design note "Migrate Sigenergy logger to ESP32".

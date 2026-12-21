@@ -459,3 +459,31 @@ allowed, and `sigen-core` doesn't depend on the router.
 against `FIRMWARE_BASE_URL` (`…/firmware/`). The firmware is configured with
 its own folder (`…/firmware/sigen-esp32/`), so it also refuses an image meant
 for another device that the router let through.
+
+## 31. The decode and rename tables (WP5)
+
+- **The block plan is hard-coded in `build.rs`**, copied from the old
+  `log.py`, and `build.rs` checks every span against `regmap.json`: each one
+  starts and ends on a field (in every register group, the chargers' too),
+  and holds only registers its function can read. A test checks the spans
+  and the old `plan_hash` fingerprint (`08c047b8` at 0.5Hz), so the archive
+  tools can match files to this plan.
+- **Signed maximum (`0x7FFF`, `0x7FFFFFFF`) is "no value" too.** The notes
+  only name unsigned all-ones, but `lib.py`'s `is_sentinel` also drops these,
+  and `decode.py` uses it. Matching it keeps the WP6 golden tests exact.
+  Signed `-1` is still kept.
+- **Text is decoded as `lib.py` does it** (ASCII, other bytes as U+FFFD,
+  trailing NULs and surrounding whitespace removed). Empty text counts as no
+  value, so a blank identity read isn't published as the model or serial.
+- **Numbers are `raw × factor / gain`**: the same value as `raw / gain`
+  followed by the unit factor, but a counter in kWh with gain 100 comes out
+  as an exact whole number of Wh. The golden tests should compare with a
+  tolerance of one unit in the last place, or compute it the same way.
+- **Two things the note's tables don't say:**
+  - `grid_export_limit_w` and `grid_import_limit_w` have no unit in
+    `regmap.json`. They have gain 1000 like the kW limits beside them, so
+    they're taken as kW and multiplied by 1000.
+  - `remote_ems_mode` gets value labels from `regmap.json`'s
+    `RemoteEMSControlMode` enum, in the same style as the note's labels.
+- **The slow tier has 16 fields**, the rows of the note's table. The note's
+  heading says 18.
