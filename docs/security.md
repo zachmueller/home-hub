@@ -1,16 +1,20 @@
 # Credentials and transport security
 
-How the hub handles passwords, keys and certificates, written before any
-hardware arrives. Nothing has been flashed to a board yet, so the bootloader,
-the partition table and every eFuse are still unset. They become fixed at the
-first USB flash, and the [last section](#fixed-at-the-first-flash) lists what
-has to be decided before then.
+How the hub handles passwords, keys and certificates, decided and built
+before any hardware arrived. Nothing has been flashed to a board yet, so the
+bootloader, the partition table and every eFuse are still unset. They become
+fixed at the first USB flash, and the [last section](#fixed-at-the-first-flash)
+lists what that fixes.
 
-The open questions this raises are 11 to 19 in `open-questions.md`. Until
-they're answered, the design below shows each suggested default, marked
-**(Q<n>)**. Answers so far: decision 57 (11, 12, 13 and 17 as suggested,
-plus signed OTA images and client certificates for devices, which raised
-18 and 19).
+Zach's answers to open questions 11 to 19 are decisions 57 and 58. The work
+itself is decisions 59 to 65.
+
+**In short:** every MQTT client, the router, Home Assistant, `admin` and each
+device, connects over TLS on 8883 and logs in with a client certificate from
+the hub's own CA. There are no MQTT passwords, and no plain listener. The
+ESP32's key lives in NVS encrypted with an eFuse key only the chip knows,
+reaches it over USB, and isn't in any image. Images are signed. Postgres
+requires TLS of `analyst`, the one role on the LAN.
 
 ## Threat model
 
@@ -36,8 +40,9 @@ plus signed OTA images and client certificates for devices, which raised
 
 ## Credential audit
 
-Every credential, where it lives, how it travels, and where it could leak.
-"Today" is the state at commit `868879a`.
+Every credential, where it lived, how it travelled, and where it could leak,
+as found at commit `868879a`, before this work. [After this
+work](#after-this-work) is the state now.
 
 | Credential | Source | Lives in | Travels | Leaks today |
 |---|---|---|---|---|
@@ -82,14 +87,16 @@ Every credential, where it lives, how it travels, and where it could leak.
   Accepted: it needs physical access as well as a crash, and the dumps are
   worth having.
 
-### Fixes that aren't trade-offs
+### Fixes that weren't trade-offs
 
-These follow from the audit and change nothing in the design notes:
+These followed from the audit and changed nothing in the design notes. All
+are done:
 
 - `.dockerignore` matches at every depth (`**/.env`, `**/.dev-secrets`,
   `**/password_file`, `**/*.pem`, `**/*.key`, and the new certificate
   folders).
-- `sigen-sim`'s `MqttConfig` prints `password: "<redacted>"` in its `Debug`.
+- `sigen-sim`'s `MqttConfig` had a password in its `Debug`. It has no
+  password at all now: it logs in with a certificate, like the firmware.
 - **Secrets reach containers as files, not environment variables.** Compose
   `secrets:` mount each one at `/run/secrets/<name>` (0400). The router and
   `migrate` take `*_FILE` variables as well as the plain ones, and the
@@ -98,18 +105,35 @@ These follow from the audit and change nothing in the design notes:
   who can run `docker inspect` can also `docker exec` and read the file. But
   it keeps passwords out of `inspect` output that gets pasted into notes, and
   out of every child process's environment.
-- The deploy README and the runbook say to `chmod 600 .env`, delete the
-  handed-over `password_file`, and use `mosquitto_sub`'s options file
-  instead of `-P` for the `admin` login.
+- The deploy README says to `chmod 600 .env` and to delete the handed-over
+  `tls/` once `prepare-data-dir` has installed it. `admin` logs in with a
+  certificate, so `-P` is gone too.
 
-## Design
+### After this work
+
+| Credential | Lives in | Travels |
+|---|---|---|
+| The hub's CA key | 1Password (`tls-ca` document). Read into a 0600 temporary file by `make-certs`, deleted on exit. Never on the Pi | Nowhere |
+| The ESP32's client key | Made by `make firmware-provision` in a private temporary folder, deleted on exit. Then the board's NVS, encrypted with an eFuse key nobody knows (decision 58) | Over USB once, in the mailbox, which the firmware erases at boot |
+| The router's client key | The Pi's `tls/router/` (0600, uid 10001), mounted read-only | Nowhere. TLS to the broker on the Compose network |
+| Home Assistant's client key | Its UI, which keeps it in its `.storage` | Made on the Mac, uploaded once, then deleted from the Mac |
+| `admin`'s client key | The Mac (`~/.config/home-hub/`) | TLS to the broker on the LAN |
+| The broker's and Postgres's server keys | The Pi's `tls/mosquitto/` and `tls/postgres/` (0600, owned by each) | Nowhere |
+| Postgres passwords | 1Password, the Pi's `.env` (0600), and Compose secret files in the containers (not their environment) | SCRAM: over the Compose bridge (`router`), or inside TLS on the LAN (`analyst`) |
+| The OTA signing key | 1Password (`firmware-signing` document), read into a temporary file by `sign-image` | Nowhere |
+
+Nothing in an OTA image logs in to anything. `docker inspect` shows no
+password (a rehearsal check). The firmware's dep-info under `target/` holds
+addresses only.
+
+## The design
 
 ### 1. A private CA, and the broker's certificate
 
 - **One private CA for the hub**, ECDSA P-256 with SHA-256. Its certificate
   is the only trust anchor every client gets: the router, Home Assistant,
   `sigen-sim`, the ESP32, the tests, `mosquitto_sub` on the Mac, and Postgres
-  clients if Q17 adds Postgres TLS.
+  clients (decision 62).
 - **Clients trust the CA, not the server certificate.** So the server
   certificate can be reissued (on expiry, or when the hub's address changes)
   without touching any device.
@@ -118,20 +142,25 @@ These follow from the audit and change nothing in the design notes:
     connects to the Pi's LAN address) and `admin` from the Mac
   - `DNS:mosquitto`: the router, over the Compose network
   - `IP:127.0.0.1`: Mosquitto's own health check and `docker exec`
-- **`deploy/scripts/make-certs`** (`ca`, `server`, `show`) makes them with
-  `openssl`, run by Zach on the Mac:
+- **`deploy/scripts/make-certs`** (`ca`, `hub`, `server`, `client`,
+  `revoke`, `crl`, `show`) makes them with `openssl`, run by Zach on the Mac
+  (decision 59):
   - `make-certs ca <dir>` writes `ca.pem` and `ca.key` (0600), and prints the
     `op document create` command that stores the key in the vault as
     `tls-ca`. Then the local key can be deleted.
-  - `make-certs server <dir> --ip <HUB_BIND_IP>` reads the CA key with `op
-    read` (stubbed in tests, like the other scripts) into a 0600 temp file,
-    deleted afterwards. It writes `server.pem` and `server.key`.
-  - `make-certs show <file>` prints the subject, the SANs and the expiry.
-  - The CA key never goes to the Pi. The server key is made on the Mac and
-    handed over with the `password_file`. `prepare-data-dir` installs both
-    (0600, owned by Mosquitto) and the CA certificate (0644).
-- **Lifetimes (Q12, suggested):** the CA for 20 years and the server
-  certificate for 5. A Home Assistant alert fires 60 days before the server
+  - `make-certs hub <ca dir> tls router.toml --ip <HUB_BIND_IP>` reads the
+    CA key with `op document get` (stubbed in tests) into a 0600 temporary
+    file, deleted afterwards, and writes everything the Pi needs: the
+    broker's and Postgres's server certificates, the router's and Home
+    Assistant's client certificates, `ca.pem` and `crl.pem`.
+  - `make-certs client` issues a client certificate whose common name is
+    the login, only for a login in `router.toml`. `revoke` puts one on the
+    CRL, which lasts 20 years so it can't go stale and lock everyone out.
+  - The CA key never goes to the Pi. `prepare-data-dir` installs each
+    service's files in its own folder under the data folder's `tls/`, owned
+    by the service's user, keys 0600 (decision 61).
+- **Lifetimes (decision 57):** the CA for 20 years, server certificates for
+  5, and client certificates until the CA expires (decision 58). A Home Assistant alert fires 60 days before the server
   certificate expires: a `command_line` sensor reads its expiry from the data
   folder, which HA already mounts read-only, like the disk sensor. Rotating
   the server certificate is `make-certs server`, `prepare-data-dir`, then
@@ -147,46 +176,53 @@ These follow from the audit and change nothing in the design notes:
 
 ### 2. TLS on Mosquitto
 
-- **A TLS listener on 8883**, the standard port. `cafile`, `certfile`,
-  `keyfile`, and `tls_version tlsv1.2` as the minimum. No client
-  certificates (`require_certificate false`): passwords still log in, now
-  inside TLS. Q17 covers mTLS.
-- **1883 closes (Q11, suggested).** Mosquitto has only the TLS listener, on
+- **A TLS listener on 8883**, the standard port: `cafile`, `certfile`,
+  `keyfile`, `crlfile`, and `tls_version tlsv1.2` as the minimum.
+- **A client certificate for every login** (decision 58):
+  `require_certificate true` and `use_identity_as_username true`, so a
+  certificate's common name is the login and the ACL's `%u` patterns work
+  unchanged. There's no `password_file`. The CA is what decides who may
+  log in.
+- **1883 closes (decision 57).** Mosquitto has only the TLS listener, on
   the LAN address and the Compose network. Every client uses TLS, including
   the router and Home Assistant. Neither of their links reaches the LAN
   wire, so TLS there is defence in depth. The point is one path that's
   tested, and no plain listener left for a misconfigured client to fall back
   to.
-- **The router:** `rumqttc` with `use-rustls-no-provider`, plus `rustls` with
-  the `ring` provider, installed at start-up. `ring` rather than `aws-lc-rs`
-  avoids a C build of `aws-lc-sys` in the arm64 image. The CA comes from
-  `MQTT_CA_FILE` (PEM). `rumqttc` verifies the name it connects to,
-  `mosquitto`, against the SAN. `MQTT_CA_FILE` is required: there's no
-  plain-text fallback.
+- **The router:** `rumqttc` with `use-rustls-no-provider`, plus `rustls`
+  with its default provider, `aws-lc-rs`, installed at start-up. (`ring` was
+  the plan, but rustls deprecated it as a provider, and `aws-lc-rs` builds in
+  the arm64 image as it is: decision 60.) `MQTT_CA_FILE`, `MQTT_CERT_FILE`
+  and `MQTT_KEY_FILE` are required: there's no plain-text fallback.
+  `rumqttc` checks the name it connects to, `mosquitto`, against the SAN.
 - **`sigen-sim`, the ACL tests and the router's integration tests** use the
   same client setup against a TLS broker with a throwaway CA. The ACL tests
-  also check that a client with the wrong CA, or connecting to a name that
-  isn't in the SAN, is refused.
+  run the Pi's `mosquitto.conf` in a real Mosquitto, and check that no
+  certificate, another CA's certificate, a revoked one, plain MQTT, and a
+  client that doesn't trust the hub's CA are all refused.
 - **Home Assistant:** its MQTT login is UI-only (decision 27), and so is its
-  TLS: in the MQTT options, broker port 8883, "Broker certificate
-  validation: Custom", and upload `ca.pem`. `dev/ha-setup.sh` does the same
-  through the config-flow API. That will be checked against a running HA, as
-  in WP4 and WP6, because the flow's field names change between releases.
+  TLS. Checked against Home Assistant 2026.12.3 (decision 60): the config
+  flow takes the CA, the client certificate and the key as uploaded files.
+  A CA that didn't sign the broker's certificate makes the flow fail, so it
+  does verify. `dev/ha-setup.sh` does it through the API, and
+  `deploy/homeassistant/README.md` says what to pick in the UI.
 - **The deploy rehearsal** makes a throwaway CA, runs the stack on 8883, and
-  checks that a plain connection to 8883 fails, that 1883 isn't listening,
-  and that a verified TLS login works.
+  checks that only 8883 is published, that nothing listens on 1883, that
+  plain MQTT and a client without a certificate are refused, and that
+  `admin`, the router and a device get in with theirs.
 
-### 3. The ESP32's password: out of the image, into encrypted NVS
+### 3. The ESP32's credential: out of the image, into encrypted NVS
 
-- **The password moves into NVS**, key `mqtt_password` in the `sigen`
-  namespace. The image keeps only non-secret build config: the broker's
-  address, the firmware folder, the Modbus default, the SNTP server and the
-  CA certificate. An image on the LAN then gives away nothing that logs in.
-- **A board with no password in NVS** boots, logs that it isn't provisioned,
-  and doesn't connect to MQTT. It polls and buffers exactly as it does while
-  the broker is down, until a password arrives.
-- **NVS encryption (Q15, suggested): HMAC-based, with a key the device
-  generates.** `CONFIG_NVS_ENCRYPTION` with
+- **The credential is a client certificate and key** (decision 58), in NVS
+  as `tls_cert` and `tls_key` in the `sigen` namespace. There's no password.
+  The image keeps only non-secret build config: the broker's address, the
+  firmware folder, the Modbus default, the SNTP server and the CA
+  certificate. An image on the LAN gives away nothing that logs in.
+- **A board with no credential in NVS** boots, logs that it isn't
+  provisioned, and the broker refuses it. It polls and buffers exactly as
+  it does while the broker is down.
+- **NVS encryption (decision 58): HMAC-based, with a key the chip
+  makes.** `CONFIG_NVS_ENCRYPTION` with
   `CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC` and
   `CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=5`. No `nvs_keys` partition, so no
   partition-table change.
@@ -199,29 +235,29 @@ These follow from the audit and change nothing in the design notes:
   - **What it protects:** a raw flash read (`espflash read-flash`) gets
     ciphertext for NVS. It doesn't stop someone who flashes their own code to
     the board, because any code on the chip can use the HMAC key. Only secure
-    boot stops that (Q14).
+    boot stops that, and it isn't on (decision 58).
   - **What it rules out:** key block 5 for anything else, reading NVS from the
     Mac for debugging, and NVS images made on the Mac (the README's current
     way of setting `modbus_host` and `sample_period`), since the Mac can't
     encrypt for a key it doesn't know. Settings move to the provisioning
     mailbox below. It doesn't rule out plaintext USB re-flashing, flash
     encryption or secure boot later: five key blocks stay free.
-- **Provisioning (Q16, suggested): a mailbox in the first 4KB of `spare`.**
-  `make firmware-provision` reads the password with `op read`, writes a small
-  record (magic, version, length, `key=value` lines, CRC-32) to a 0600 temp
-  file, writes it at `spare`'s offset with `espflash write-bin`, and deletes
-  the temp file. On boot, the firmware checks the sector, copies each key
+- **Provisioning (decisions 58 and 63): a mailbox in the first 4KB of
+  `spare`.** `make firmware-provision CA=<ca folder>` issues a new client
+  certificate and key for `sigen_inverter`, writes them in a small record
+  (magic, version, length, entries, CRC-32) to a private temporary folder,
+  writes it at `spare`'s offset with `espflash write-bin`, and deletes the
+  folder. The key is kept nowhere else. On boot, the firmware checks the sector, copies each key
   into encrypted NVS, reads them back, erases the sector, and logs which keys
   it set, never their values. The same record carries `modbus_host` and
   `sample_period`, replacing the NVS-image method. The plaintext sits in
   flash only until the next boot. `spare` keeps its partition-table entry,
   and the firmware never uses its first sector for anything else.
-- **Rotating the device password:** change the 1Password item, run `make
-  firmware-provision` with the board on USB and reset it, then rebuild the
-  `password_file` and restart Mosquitto. This is the hub note's "reflash
-  that device", minus the reflash. Rotation over the network would need a
-  command that carries a secret, and commands are logged in the database
-  (`commands`), so V1 doesn't have one.
+- **Replacing the device's credential:** run `make firmware-provision`
+  again with the board on USB, and reset it. Revoke the old certificate if
+  it might be out there. The broker needs no change: it trusts the CA.
+  Doing it over the network would need a command that carries a key, and
+  commands are logged in the database (`commands`), so V1 doesn't have one.
 
 ### 4. The firmware's MQTT over TLS
 
@@ -229,14 +265,15 @@ These follow from the audit and change nothing in the design notes:
   `SIGEN_MQTT_CA_FILE` (a path in the firmware's `.env`; `build.rs` copies
   the PEM into `OUT_DIR` with its terminating NUL). Without it the build
   warns and embeds a placeholder that can't verify anything, like the other
-  placeholders.
+  placeholders. The client certificate and key come from NVS, and there's
+  no username or password (decision 64).
 - **The broker is verified by IP.** esp-tls passes the URL's host to
   `mbedtls_ssl_set_hostname`, and mbedTLS 3.6.6 (ESP-IDF v5.5.5) matches an
   IP address against the certificate's `iPAddress` SANs. So `SIGEN_MQTT_HOST`
   stays the hub's reserved IP, and that IP must be in the server
   certificate. A bench check confirms it against a certificate without the
   IP.
-- **Certificate dates (Q13, suggested): not checked.**
+- **Certificate dates (decision 57): not checked.**
   `CONFIG_MBEDTLS_HAVE_TIME_DATE` stays off, ESP-IDF's default. mbedTLS then
   ignores "valid from" and "valid to", and checks the signature chain and the
   SAN. MQTT keeps connecting at boot, before SNTP has synced, so decision 36
@@ -271,62 +308,63 @@ These follow from the audit and change nothing in the design notes:
   to match, and the start-up check that logs an error if it ever passes the
   timeout stays.
 
-### 5. Evaluated: the options in Q14 and Q17
+### 5. The evaluated items, and what was decided
 
-| Item | Protects against | Costs | Reversible | Suggested |
+| Item | Protects against | Costs | Reversible | Decided |
 |---|---|---|---|---|
-| **TLS for Postgres's LAN listener** (`analyst` from the Mac) | Reading query results on the LAN (power use shows when the house is occupied); hijacking a session after SCRAM | A server certificate from the same CA (same SANs), `ssl=on`, `hostssl` for `analyst`; Grafana on the Mac uses `sslmode=verify-full` with `ca.pem`. The router stays plain on the Compose network | Yes | **Yes** (Q17) |
-| **Signed OTA images** (`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`, RSA-3072, on update only) | A compromised Pi pushing its own firmware, which could write to the inverter. Today anyone who can put a file on the firmware server and send an OTA command can do it | A signing key in 1Password; `espsecure.py sign_data` (esptool, via pip) after `make firmware-image`; a bench check that `espflash save-image` output signs and verifies. **No eFuses, no bootloader change:** on the S3 the check runs in the app, against the running image's own signature block | Yes, by OTA. It can also start later: an image that doesn't check installs the first one that does | **Later**, after the bench (Q17) |
-| **HTTPS on the firmware server** | Reading the image on the LAN. Once the password is in NVS, the image holds nothing secret (addresses and a public CA certificate) | nginx TLS, `esp_https_ota`, and `check_ota_url`, the router's `FIRMWARE_BASE_URL` and the firmware all move to `https://` together | Yes | **No.** Integrity already comes from the SHA-256, which now arrives over TLS (Q17) |
-| **Client certificates (mTLS)** instead of device passwords | The same as a password inside TLS, here. It also lets the broker drop the shared secret | A key and a certificate per device, issued by the CA. Mosquitto's `require_certificate` plus `use_identity_as_username`. **The broker checks client-certificate dates**, so a device certificate's expiry locks the device out, OTA included. The S3's Digital Signature peripheral would keep the key unreadable, but it burns its own eFuse key block and needs Espressif's provisioning tools | Yes, by OTA plus broker config, later | **No** (Q17) |
-| **Flash encryption** | Reading the image and NVS off the flash | Burns an XTS-AES key block and `SPI_BOOT_CRYPT_CNT` on first boot. Every later USB write has to be encrypted (`esptool --encrypt`; `espflash` support needs checking). Development mode can be turned off only once, and doesn't stop an attacker, who can write an encrypted image the same way. Release mode stops plaintext USB flashing for good | **No** | **No** (Q14) |
-| **Secure boot v2** | Running anyone else's code on the board, which is what makes flash and NVS encryption hold against physical access | Burns up to three signing-key digests and sets secure boot on. Only signed bootloaders and apps run, forever. **Losing the signing key with no spare digest bricks the board for updates.** The bigger bootloader may not fit below the partition table at 0x8000, which would mean a new table | **No** | **No** (Q14) |
+| **TLS for Postgres's LAN listener** (`analyst` from the Mac) | Reading query results on the LAN (power use shows when the house is occupied); hijacking a session after SCRAM | A server certificate from the same CA (same SANs), `ssl=on`, `hostssl` for `analyst`; Grafana on the Mac uses `sslmode=verify-full` with `ca.pem`. The router stays plain on the Compose network | Yes | **Done** (decisions 57, 62) |
+| **Signed OTA images** (`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`, RSA-3072, on update only) | A compromised Pi pushing its own firmware, which could write to the inverter. Today anyone who can put a file on the firmware server and send an OTA command can do it | A signing key in 1Password; `espsecure.py sign_data` (esptool, via pip) after `make firmware-image`; a bench check that `espflash save-image` output signs and verifies. **No eFuses.** The check runs in the app, against the running image's own signature block. (The bootloader changes slightly: decision 65) | Yes, by OTA | **Done** (decisions 57, 65) |
+| **HTTPS on the firmware server** | Reading the image on the LAN. Once the password is in NVS, the image holds nothing secret (addresses and a public CA certificate) | nginx TLS, `esp_https_ota`, and `check_ota_url`, the router's `FIRMWARE_BASE_URL` and the firmware all move to `https://` together | Yes | **No** (decision 57). Integrity comes from the SHA-256, which arrives over TLS, and from the signature |
+| **Client certificates (mTLS)** instead of device passwords | The same as a password inside TLS, here. It also lets the broker drop the shared secret | A key and a certificate per device, issued by the CA. Mosquitto's `require_certificate` plus `use_identity_as_username`. **The broker checks client-certificate dates**, so a device certificate's expiry locks the device out, OTA included. The S3's Digital Signature peripheral would keep the key unreadable, but it burns its own eFuse key block and needs Espressif's provisioning tools | Yes, by OTA plus broker config | **Done, for every client**, without the Digital Signature peripheral (decisions 57, 58) |
+| **Flash encryption** | Reading the image and NVS off the flash | Burns an XTS-AES key block and `SPI_BOOT_CRYPT_CNT` on first boot. Every later USB write has to be encrypted (`esptool --encrypt`; `espflash` support needs checking). Development mode can be turned off only once, and doesn't stop an attacker, who can write an encrypted image the same way. Release mode stops plaintext USB flashing for good | **No** | **No, not now** (decision 58) |
+| **Secure boot v2** | Running anyone else's code on the board, which is what makes flash and NVS encryption hold against physical access | Burns up to three signing-key digests and sets secure boot on. Only signed bootloaders and apps run, forever. **Losing the signing key with no spare digest bricks the board for updates.** The bigger bootloader may not fit below the partition table at 0x8000, which would mean a new table | **No** | **No, not now** (decision 58) |
 
 Turning on flash encryption or secure boot later isn't ruled out. It means a
 USB session that flashes a new bootloader (the bootloader is never updated
 over the air) and everything else, and provisions NVS again. That's one
 afternoon at the bench, not a lost board.
 
-## Order of the work
+## The order it was done in
 
-After the answers, in small commits, each passing `make check`, plus `make
-firmware-build` or the Docker tests where they apply:
+Each step is a commit that passed `make check`, plus `make firmware-build`
+or the Docker tests where they applied:
 
-1. The audit fixes: `.dockerignore`, `sigen-sim`'s `Debug`, secrets as files
-   in both Compose files.
-2. `make-certs`, with tests against a stub `op`.
-3. The dev stack on TLS: `make dev-certs`, the dev broker on 8883, the
-   router and `sigen-sim` on rustls, `dev/ha-setup.sh` with the CA (checked
-   against a running HA). Then `make test-integration`.
-4. The ACL tests on TLS. Then `make test-acl`.
-5. `deploy/` on TLS: Mosquitto, Compose, `prepare-data-dir`, the HA README
-   and the certificate-expiry alert, the rehearsal. Then `make
-   deploy-rehearse`.
-6. Postgres TLS for `analyst`, if Q17 says so, also rehearsed.
-7. The firmware: the provisioning mailbox, the password in NVS with
-   encryption as Q15 says, `mqtts://` with the CA, the mbedTLS settings, and
-   the watchdog arithmetic. Then `make firmware-build`.
-8. Docs: the hub note, `decisions.md`, the READMEs, `toolchain.md` and
+1. The audit fixes: `.dockerignore`, secrets as files in Compose (decision
+   60 for dev).
+2. `make-certs` (decision 59).
+3. The router as a TLS client, then the dev stack on TLS with certificates,
+   `sigen-sim` and `dev/ha-setup.sh` (decision 60).
+4. `deploy/` on TLS, the ACL tests, the rehearsal and the expiry alert
+   (decision 61).
+5. Postgres TLS for `analyst` (decision 62).
+6. The provisioning record (decision 63), the firmware's TLS and encrypted
+   NVS (decision 64), and signed images (decision 65).
+7. Docs: the hub note, the READMEs, `toolchain.md` and
    `on-device-checks.md`.
 
 ## Fixed at the first flash
 
-What has to be decided before any board is flashed, and why:
+What the first USB flash of a board makes permanent, or hard to change:
 
-- **NVS encryption (Q15).** With the HMAC scheme, the first boot burns key
-  block 5. If the first image has NVS encryption off, it can be turned on by
-  a later OTA, which then has to move the existing NVS contents across. It's
-  simpler to decide now.
-- **The provisioning path (Q16).** It decides what the first sector of
-  `spare` means, and how the very first password gets in.
-- **Flash encryption and secure boot (Q14).** Both live in the bootloader,
-  which only USB can change. "Not now" leaves them possible later, at the
-  cost of a full USB reflash.
-- **Never flash an image that has the password in it.** The firmware as of
-  `868879a` compiles it in. The first image on any board, the spare included,
-  should be one built after step 7, so no copy of the password ever reaches
-  a board's flash or the firmware server.
-- **The partition table and the bootloader don't change** under the
-  suggested answers: HMAC NVS encryption needs no `nvs_keys` partition, and
-  everything else is in the app. Flash-encryption-based NVS encryption, or
-  secure boot with a bootloader too big for 0x8000, would change the table.
+- **eFuse key block 5 is burned** on the first boot: 256 random bits,
+  purpose `HMAC_UP`, read- and write-protected (decision 58). It can't be
+  undone, and it happens on the spare dev board too. Nothing else is
+  burned: no flash encryption, no secure boot, no JTAG or download-mode
+  changes.
+- **The bootloader** is the one `make firmware-build` makes from
+  `sdkconfig.defaults`, with rollback (decision 50) and signed apps' length
+  check (decision 65). It never changes over the air.
+- **The partition table** is unchanged by this work. The first 4KB of
+  `spare` is now the provisioning mailbox, which only changes what the
+  firmware does with that space.
+- **The first image must be the signed `.bin`**, written with `espflash
+  write-bin` at `ota_0`. An unsigned image of this firmware stops at
+  start-up, and every later update is checked against the key that signed
+  the running image.
+- **NVS and otadata are erased** before the first boot, so encrypted NVS
+  starts from nothing, and the board is provisioned through the mailbox.
+- **Never flash a build from before this work** (commit `868879a` or
+  earlier). It compiles the MQTT password into the image.
+- Flash encryption and secure boot stay possible later, in one USB session
+  that flashes a new bootloader and everything else, and provisions the
+  board again.

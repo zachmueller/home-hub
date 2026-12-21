@@ -31,18 +31,21 @@ logger's history.
 | `db/` | Numbered SQL migrations |
 | `deploy/` | Config for the Pi: Compose, Mosquitto, Postgres, nginx, Home Assistant |
 | `dev/` | A local Compose stack for development |
-| `docs/` | The spec (`spec.md`), decisions, open questions, the cutover runbook and sizing |
+| `docs/` | The spec (`spec.md`), decisions, open questions, security (`security.md`), the on-device checks, the cutover runbook and sizing |
 
 ## Working on it
 
 You need a stable Rust toolchain (`rust-toolchain.toml` pins the channel),
-`make`, and Docker for the dev stack.
+`make`, OpenSSL 3 (`brew install openssl`: macOS's own is LibreSSL), and
+Docker for the dev stack.
 
 ```sh
 make check              # fmt, clippy, tests and docs: must pass before every commit
 make dev-up             # start the local stack and apply migrations
 make test-db            # run the migrations on a fresh container and check the result
 make test-integration   # router tests against the local stack
+make test-acl           # the broker's access rules, in a real Mosquitto with TLS
+make deploy-rehearse    # the Pi's whole stack on this machine, with throwaway certificates
 make image              # build the router's arm64 image
 make bench              # the end-to-end bench test: fake inverter to Home Assistant (an hour)
 ```
@@ -55,10 +58,17 @@ Building the firmware needs the ESP toolchain as well. See
 
 ## Secrets
 
-This repo is public. It holds no passwords, IP addresses, hostnames, account
-IDs, bucket names or serial numbers. Those go in an uncommitted `.env`: copy
-`.env.example` and fill it in. Deploy scripts reference secrets as 1Password
-`op://` paths, and never contain the values.
+This repo is public. It holds no passwords, keys, certificates, IP
+addresses, hostnames, account IDs, bucket names or serial numbers. Those go
+in an uncommitted `.env` (copy `.env.example` and fill it in) and in
+certificate folders git ignores. Deploy scripts reference secrets as
+1Password `op://` paths and documents, and never contain the values.
+
+Every MQTT client connects over TLS and logs in with a client certificate
+from the hub's own CA (`deploy/scripts/make-certs`). The ESP32 keeps its key
+in encrypted NVS, put there over USB, so firmware images hold nothing that
+logs in, and they're signed. [docs/security.md](docs/security.md) has the
+whole design, and what it means for the first flash.
 
 ## License
 

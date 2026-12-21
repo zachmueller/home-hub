@@ -1,8 +1,10 @@
 # On-device checks for the ESP32 firmware
 
-WP7 built the firmware without a board, so everything here is still
-unchecked. WP8 turns this list into the on-device section of
-`docs/cutover.md`. Each item says what to check and what WP7 relies on.
+WP7 built the firmware without a board, and the security work
+(`docs/security.md`, decisions 57–65) added TLS, encrypted NVS, provisioning
+and signed images, also without one. So everything here is still unchecked.
+WP8 turns this list into the on-device section of `docs/cutover.md`. Each
+item says what to check and what the firmware relies on.
 
 Ground rules while doing them: use the spare dev board (SKU 28972) first,
 point it at `fake-modbus` and the dev Mosquitto on the Mac, never at the real
@@ -21,8 +23,17 @@ the cutover. Flashing commands are in `firmware/sigen-esp32/README.md`.
 
 ## Flash and layout
 
-- [ ] **First USB flash** writes this crate's bootloader and `partitions.csv`,
-  not `espflash`'s built-in ones. Check the boot log's partition table: `nvs`
+- [ ] **Before the first flash, know that it burns an eFuse.** The first boot
+  writes a random HMAC key into eFuse key block 5 and read-protects it
+  (decision 58). It's irreversible, and harmless to everything else, but do
+  it on the spare dev board first. Check with `espefuse.py summary` (from
+  the `.embuild` Python environment) before and after: before, `BLOCK_KEY5`
+  is empty and `KEY_PURPOSE_5` is `USER`; after, `KEY_PURPOSE_5` is
+  `HMAC_UP` and the block is read-protected. No other eFuse changes: no
+  `SPI_BOOT_CRYPT_CNT`, no `SECURE_BOOT_EN`, no download-mode or JTAG bits.
+- [ ] **First USB flash** follows the README: erase `nvs` and `otadata`, then
+  write this crate's bootloader and `partitions.bin`, not `espflash`'s
+  built-in ones, and the **signed** image at `ota_0`. Check the boot log's partition table: `nvs`
   at 0x9000, `otadata` at 0x1E000, `ota_0` at 0x20000 and `ota_1` at 0x620000
   (6MB each), `coredump` at 0xC20000 and `spare` at 0xC60000, ending at 16MB.
 - [ ] The boot log says it's running from `ota_0`, and `ota_state` is `ok`.
@@ -31,6 +42,52 @@ the cutover. Flashing commands are in `firmware/sigen-esp32/README.md`.
   below.
 - [ ] Flash size is detected as 16MB, and the app's size leaves room in its
   6MB slot.
+- [ ] **An unsigned image stops at start-up**, as ESP-IDF's check means it
+  to (decision 65): flash the ELF with `espflash flash` once, see the abort
+  ("This app is not signed…") before NVS is opened, and see that `espefuse`
+  shows nothing new burned. Then flash the signed `.bin`, which boots.
+
+## Encrypted NVS and provisioning
+
+- [ ] **NVS opens encrypted**: the first boot logs the HMAC key being
+  generated, the next ones "HMAC Key already present", and NVS works
+  (the serial is saved and read back).
+- [ ] **A raw read shows ciphertext**: after provisioning, `espflash
+  read-flash 0x9000 0x15000 nvs.bin`, and neither the certificate's PEM
+  header nor the Modbus host appears in it (`strings`). Delete `nvs.bin`.
+- [ ] **Provisioning**: `make firmware-provision CA=<dev CA folder>
+  PROVISION_ARGS="--modbus-host <fake-modbus address>"`, then reset. The log
+  names the keys set (`tls_cert, tls_key, modbus_host`), never values; the
+  board logs in to the dev broker as `sigen_inverter` (the broker's log
+  says `u'sigen_inverter'`); `espflash read-flash` at `spare`'s offset shows
+  `0xFF` (the mailbox was erased); and a reset after that doesn't apply it
+  again.
+- [ ] **A damaged record is refused and erased**: write a record with a
+  byte changed (`device-provision write`, then edit it), reset, and see the
+  error in the log, the mailbox erased, and NVS unchanged.
+- [ ] **An unprovisioned board** (NVS erased, mailbox empty) logs that it has
+  no certificate, polls and buffers, and the broker refuses it every 5s.
+  Provisioning it and resetting brings it online, with the buffer replayed.
+- [ ] **Replacing the certificate**: provision again, reset, and the board
+  logs in with the new certificate. Revoke the old one with `make-certs
+  revoke`, restart the broker, and a board still holding the old one is
+  refused.
+
+## TLS
+
+- [ ] **The broker is verified by its IP address**: the board connects to
+  the dev broker by the Mac's LAN IP, with a server certificate whose SAN
+  has that IP. With a server certificate that doesn't name it, or one from
+  another CA, the connection fails during the handshake.
+- [ ] **Certificate dates aren't checked**, on purpose (decision 57): with a
+  server certificate already expired (make one with `openssl ca -enddate`
+  in the past), the board still connects.
+- [ ] **Memory**: `free_heap_bytes` after the first TLS connection, against
+  the same figure from the WP7 build without TLS. The largest free internal
+  block (`heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)` in a debug
+  build) stays comfortably above what a handshake needs (tens of KB).
+- [ ] **Handshake time**: from `MQTT_EVENT_BEFORE_CONNECT` to `Connected`,
+  with debug logging. A few hundred milliseconds is expected.
 
 ## Board
 
@@ -78,8 +135,9 @@ Mac's LAN address (with `fake-modbus` bound to it, not to loopback), and
 - [ ] **The hourly recycle** shows in `modbus_recycles`, not
   `modbus_reconnects`.
 - [ ] **NVS**: the serial is saved after the first identity read and survives
-  a reboot; `modbus_host` and `sample_period` written over USB (README) take
-  effect at the next boot.
+  a reboot; `modbus_host` and `sample_period` provisioned through the
+  mailbox (README) take effect on the boot that applies them, and a record
+  that sets only those leaves the serial and the certificate alone.
 
 ## Watchdog
 
@@ -93,6 +151,10 @@ Mac's LAN address (with `fake-modbus` bound to it, not to loopback), and
   an isolated bench switch with nothing but the board and the Mac on it. It
   takes up to about 13s for the sweep, plus up to 26s for each host that
   answers on port 502 (`src/scanner.rs`), against the 300s watchdog.
+- [ ] **A TLS reconnect doesn't**: stop the dev broker for a minute, then
+  start it, with telemetry flowing. The board reconnects (each attempt a TLS
+  handshake, in `esp-mqtt`'s task), and the main loop's pass times
+  (debug log) stay short: no publish waits for a handshake (decision 64).
 
 ## OTA and rollback
 
@@ -100,7 +162,11 @@ Serve images from a static server on the Mac, at the bench build's
 `FIRMWARE_BASE_URL` + `sigen-esp32/`, and send commands as `admin` on
 `cmd/sigen_inverter/ota` (or through the router on `ha/sigen_inverter/set`).
 
-- [ ] **A good update**: version N+1 downloads while telemetry keeps flowing,
+Images are signed (`make firmware-image`). Use a throwaway signing key on the
+bench (`scripts/sign-image --new-key`), and flash the first image signed with
+it.
+
+- [ ] **A good update**: version N+1, signed with the same key, downloads while telemetry keeps flowing,
   installs, says `offline`, reboots into `ota_1`, reports `ota_state`
   `pending_verify`, and after 5 healthy minutes is marked valid and reports
   `ok`. A reboot after that stays on `ota_1`.
@@ -109,7 +175,12 @@ Serve images from a static server on the Mac, at the bench build's
   image whose header says another version; another project's image; a URL
   outside `sigen-esp32/`; a redirect; an image bigger than the slot; a second command
   while one is downloading; a command while the image is still pending
-  verify.
+  verify. And, for signing: an unsigned image, and one signed with a
+  different key (each with a correct SHA-256), both refused at
+  `esp_ota_end()` with the signature error.
+- [ ] **A key change**: an image signed with both the old and a new key
+  installs; after it, an image signed with only the new key installs, and
+  one signed with only the old key doesn't.
 - [ ] **A bad image rolls back on a reset**: an image that panics at start-up
   boots once, resets, and the bootloader goes back to the previous slot, which
   then reports `ota_state` `rolled_back`.
