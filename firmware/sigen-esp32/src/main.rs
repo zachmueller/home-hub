@@ -16,7 +16,9 @@
 //!
 //! [`run`] drives it the way decision 36 says: call `step()`, wait for the
 //! time it returns (or an MQTT event), pass the events in, and feed the task
-//! watchdog, from this loop and nowhere else.
+//! watchdog, from this loop and nowhere else. It also does the two things
+//! that are the board's, not the engine's: deciding when a new OTA image is
+//! valid (decision 49) and rebooting into a downloaded one.
 
 mod board;
 mod config;
@@ -39,8 +41,10 @@ use esp_idf_svc::hal::reset;
 use esp_idf_svc::hal::task::watchdog::{TWDTConfig, TWDTDriver};
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use sigen_core::engine::{Board, CommandOutcome, Config, Engine, Parts};
+use sigen_core::io::OtaState;
 use sigen_core::link::Timings;
 use sigen_core::modbus::Endpoint;
+use sigen_core::validate::{ImageCheck, Rule, Verdict};
 
 use crate::board::{EspClock, TcpTransport};
 use crate::config::{Build, FIRMWARE_VERSION};
@@ -107,7 +111,8 @@ fn main() {
     log::info!("sigen-esp32 {FIRMWARE_VERSION} starting");
     if let Err(error) = run() {
         // Start-up failed (a missing peripheral, say). Wait, so a fault
-        // can't become a tight reboot loop, then try again.
+        // can't become a tight reboot loop, then try again. A pending image
+        // rolls back on this reset.
         log::error!("start-up failed: {error:#}. Restarting in 10s");
         thread::sleep(Duration::from_secs(10));
         reset::restart();
@@ -181,6 +186,12 @@ fn run() -> anyhow::Result<()> {
         buffer,
     };
     let mut engine = Engine::new(config, parts);
+    let mut image_check =
+        (ota.state() == OtaState::PendingVerify).then(|| ImageCheck::new(Rule::default()));
+    if image_check.is_some() {
+        log::warn!("this image is new: it's valid once it has worked for 5 minutes");
+    }
+
     // The session is clean, so the command topics are subscribed again after
     // every connect, until a subscribe goes out.
     let mut subscribe_due = false;
@@ -194,6 +205,32 @@ fn run() -> anyhow::Result<()> {
         }
         own_address.set(net::own_address(&eth));
         let wait = engine.step();
+
+        if let Some(check) = image_check.as_mut() {
+            let now = boot.elapsed().as_millis() as u64;
+            match check.check(now, &engine.status()) {
+                Verdict::Wait => {}
+                Verdict::MarkValid => {
+                    if ota.mark_valid() {
+                        image_check = None;
+                    }
+                }
+                Verdict::RollBack => {
+                    control.say_offline();
+                    thread::sleep(Duration::from_millis(500));
+                    // Only returns if there's nothing to roll back to. Then
+                    // this image carries on, pending, and the next reset
+                    // decides.
+                    ota.roll_back();
+                    image_check = None;
+                }
+            }
+        }
+        if ota.reboot_requested() {
+            control.say_offline();
+            thread::sleep(Duration::from_millis(500));
+            reset::restart();
+        }
 
         match events.recv_timeout(Duration::from_millis(wait.min(MAX_WAIT_MS))) {
             Ok(event) => {

@@ -1105,6 +1105,40 @@ running image is pending verify.
 - **The watchdog is fed only in the main loop**, which is the only task
   subscribed to it. ESP-IDF's idle tasks are watched too, as by default.
 
+## 54. How the firmware installs an OTA update (WP7)
+
+`src/ota.rs`. The note's steps, plus these choices:
+
+- **The download runs on its own thread**, so polling, publishing and
+  feeding the watchdog carry on. `start_ota` returns once the thread has
+  started. The thread asks the main loop to reboot when it's done, so the
+  reboot never lands in the middle of a Modbus read or a publish.
+- **Refused while the running image is pending verify.** The update would
+  overwrite the other slot, which holds the image a rollback would go back
+  to. Also refused while another update is running or waiting to reboot.
+- **The response must be 200 with a `Content-Length`**, and the body exactly
+  that long. The length lets ESP-IDF erase only what the image needs, and
+  refuse one bigger than the slot.
+- **The image's header must name `sigen-esp32` at the command's `version`.**
+  It's checked as soon as the header arrives, so a file in the wrong folder or
+  under the wrong name is refused before most of it is written.
+- **The SHA-256 is checked before ESP-IDF's own image check and before the
+  boot slot changes.** Any failure leaves the boot slot alone.
+- **No redirects.** The download doesn't follow one, since it could lead
+  outside the folder the command was checked against (decision 30).
+- **Reading the OTA state can't stop start-up.** `esp-idf-svc`'s slot API
+  also reads each image's description into a type whose version holds 24
+  characters, and fails on a longer one, which would make every boot fail
+  and need USB to fix (found in review). So the states are read straight
+  from ESP-IDF (`src/sys.rs`).
+- **Marking an image valid is retried** on later passes if ESP-IDF refuses
+  it, rather than left pending for the next reset to roll back.
+- **`ota_state`**: `pending_verify` for a new image until it's marked valid;
+  `rolled_back` while the other slot holds an image that was reverted or
+  failed to verify, which lasts until the next update replaces it; `ok`
+  otherwise, including the first image flashed over USB, which the
+  bootloader marks valid on its first boot.
+
 ## 55. Smaller firmware choices (WP7)
 
 - **`reset_reason`** is ESP-IDF's reason in snake case: `power_on`,
