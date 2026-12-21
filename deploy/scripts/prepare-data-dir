@@ -1,0 +1,67 @@
+#!/bin/sh
+# Creates the hub's data folder, and puts Mosquitto's password_file and
+# acl_file in it.
+#
+#   scripts/prepare-data-dir <data dir> <password_file> <acl_file>
+#
+# Run it on the machine whose Docker will run the stack, before the first
+# `docker compose up`, and again whenever either file changes (then restart
+# Mosquitto).
+#
+# It does the work inside a small container, so it needs no sudo and no
+# local tools, and the files end up owned by the users the services run as.
+# It never deletes anything.
+set -eu
+
+if [ $# -ne 3 ]; then
+    echo "usage: prepare-data-dir <data dir> <password_file> <acl_file>" >&2
+    exit 2
+fi
+data_dir=$1
+password_file=$2
+acl_file=$3
+image=${MOSQUITTO_IMAGE:-eclipse-mosquitto:2.0.23}
+
+case "$data_dir" in
+    /*) ;;
+    *) echo "prepare-data-dir: the data dir must be an absolute path" >&2; exit 2 ;;
+esac
+if ! grep -q ':\$[0-9]*\$' "$password_file"; then
+    echo "prepare-data-dir: $password_file doesn't look like a hashed password_file" >&2
+    exit 1
+fi
+if ! grep -q '^user router$' "$acl_file"; then
+    echo "prepare-data-dir: $acl_file doesn't look like a generated acl_file" >&2
+    exit 1
+fi
+
+# Both files go in through stdin, as one archive, so this works whether or
+# not the Docker daemon can see the folder they're in.
+staging=$(mktemp -d)
+trap 'rm -rf "$staging"' EXIT
+( umask 077; cp "$password_file" "$staging/password_file"; cp "$acl_file" "$staging/acl_file" )
+
+tar -cf - -C "$staging" password_file acl_file |
+    docker run --rm -i --network none -v "$data_dir:/data" "$image" sh -euc '
+        umask 022
+        mkdir -p /data/mosquitto/data /data/postgres /data/homeassistant /data/firmware
+
+        # Mosquitto reads these after it has dropped to its own user, and
+        # wants them private to that user.
+        umask 077
+        mkdir -p /tmp/incoming
+        tar -xf - -C /tmp/incoming
+        chown mosquitto:mosquitto /tmp/incoming/password_file /tmp/incoming/acl_file /data/mosquitto/data
+        chmod 0600 /tmp/incoming/password_file /tmp/incoming/acl_file
+        mv /tmp/incoming/password_file /data/mosquitto/password_file
+        mv /tmp/incoming/acl_file /data/mosquitto/acl_file
+
+        # configuration.yaml includes these. Home Assistant only creates them
+        # itself when it also creates configuration.yaml.
+        umask 022
+        [ -e /data/homeassistant/automations.yaml ] || echo "[]" > /data/homeassistant/automations.yaml
+        [ -e /data/homeassistant/scenes.yaml ] || echo "[]" > /data/homeassistant/scenes.yaml
+        [ -e /data/homeassistant/scripts.yaml ] || echo "{}" > /data/homeassistant/scripts.yaml
+    '
+
+echo "prepare-data-dir: $data_dir is ready" >&2

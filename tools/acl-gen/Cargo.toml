@@ -1,0 +1,18 @@
+[package]
+name = "acl-gen"
+version = "0.1.0"
+description = "Writes Mosquitto's acl_file from the router's config, so the broker and the router can't disagree"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+router = { path = "../../router" }
+
+[dev-dependencies]
+rumqttc = { version = "0.25", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }

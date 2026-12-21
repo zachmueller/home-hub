@@ -1,0 +1,50 @@
+#!/bin/sh
+# Writes the Pi's .env from a filled-in copy of .env.example, reading every
+# `op://…` value from 1Password with `op read`.
+#
+#   scripts/make-env .env.tpl .env
+#
+# The output holds real passwords: it's written private to you, and git
+# ignores it. Set OP to use a different `op` command (the tests use a stub).
+set -eu
+
+if [ $# -ne 2 ]; then
+    echo "usage: make-env <template> <output>" >&2
+    exit 2
+fi
+template=$1
+output=$2
+op=${OP:-op}
+
+# Comments may mention it. Values mustn't still be it.
+if grep -n '^[^#]*CHANGE_ME' "$template" >&2; then
+    echo "make-env: fill in the CHANGE_ME values above first" >&2
+    exit 1
+fi
+
+umask 077
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+        [A-Za-z_]*=op://*)
+            name=${line%%=*}
+            reference=${line#*=}
+            if ! value=$("$op" read "$reference"); then
+                echo "make-env: couldn't read $reference" >&2
+                exit 1
+            fi
+            if [ -z "$value" ]; then
+                echo "make-env: $reference is empty" >&2
+                exit 1
+            fi
+            printf '%s=%s\n' "$name" "$value"
+            ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done < "$template" > "$tmp"
+
+mv "$tmp" "$output"
+trap - EXIT
+echo "make-env: wrote $output" >&2

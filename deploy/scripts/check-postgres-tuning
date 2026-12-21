@@ -1,0 +1,49 @@
+#!/bin/sh
+# Compares Postgres's running settings with the design note's targets, and
+# shows what timescaledb-tune picked for the container's memory limit.
+#
+#   scripts/check-postgres-tuning [--env-file .env]
+#
+# Run it from deploy/ once the stack is up. It fails if a running value
+# differs from its target. Where timescaledb-tune disagrees with a target,
+# that's shown for information: the targets are the decision.
+set -eu
+
+env_file=.env
+if [ "${1:-}" = "--env-file" ]; then
+    env_file=$2
+fi
+compose="docker compose --env-file $env_file"
+
+# The targets from the hub note's "PostgreSQL limits", as Postgres reports
+# them.
+targets="shared_buffers=384MB
+work_mem=8MB
+maintenance_work_mem=128MB
+effective_cache_size=1GB
+max_connections=20"
+
+# What timescaledb-tune chose on the image's first start. It wrote its values
+# into postgresql.conf, sized from the container's memory limit.
+tuned_conf=$($compose exec -T timescaledb sh -c 'cat "$PGDATA/postgresql.conf"')
+
+status=0
+printf '%-24s %-10s %-10s %s\n' setting target running timescaledb-tune
+for target in $targets; do
+    name=${target%%=*}
+    want=${target#*=}
+    running=$($compose exec -T timescaledb sh -c \
+        "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c 'SHOW $name'")
+    tuned=$(printf '%s\n' "$tuned_conf" | sed -n "s/^$name = '\{0,1\}\([^'[:space:]]*\).*/\1/p" | tail -1)
+    mark=""
+    if [ "$running" != "$want" ]; then
+        mark="  <-- differs from the target"
+        status=1
+    fi
+    printf '%-24s %-10s %-10s %s%s\n' "$name" "$want" "$running" "${tuned:-(not set)}" "$mark"
+done
+
+if [ "$status" -ne 0 ]; then
+    echo "check-postgres-tuning: a running value differs from its target" >&2
+fi
+exit $status

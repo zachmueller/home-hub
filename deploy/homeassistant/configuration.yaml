@@ -1,0 +1,26 @@
+# Home Assistant's base config on the Pi. Mounted read-only: change it in the
+# repo, not on the Pi.
+#
+# Home Assistant is for automations and dashboards only. Devices reach it
+# through the router and Mosquitto, and their entities are created by MQTT
+# Discovery, so none are defined here. See README.md for what can only be set
+# up in the UI: the MQTT broker login, the web UI's listening address, and
+# phone notifications.
+
+default_config:
+
+homeassistant:
+  # The hub's sensors and alerts: see packages/.
+  packages: !include_dir_named packages
+
+recorder:
+  # Full-resolution history lives in TimescaleDB. This is only what Home
+  # Assistant needs for its own graphs, and the router already throttles what
+  # arrives.
+  purge_keep_days: 10
+
+# Whatever is created in the UI is kept in these files, in the data folder.
+# scripts/prepare-data-dir creates them empty.
+automation ui: !include automations.yaml
+script ui: !include scripts.yaml
+scene: !include scenes.yaml

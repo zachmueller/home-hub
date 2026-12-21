@@ -334,3 +334,116 @@ It can't clear a removed device's retained `ha/<id>/state` or
 - **The integration tests run the router in-process** against the dev stack.
   The OTA test uses `sigen_inverter`, because the dev broker's ACL only lets
   the router write the `cmd/` topic of a device it lists as guarded.
+
+## 25. A value is only repeated to Home Assistant while its readings keep arriving (WP4)
+
+This changes decision 19. The router still publishes each device's whole
+state object, but a sensor is left out of it once it has had no reading for
+twice its throttle (and at least 30 seconds), until one arrives.
+
+**Why:** rehearsing the freshness alert showed that without this, the alert
+could never fire. If the inverter stops answering while the ESP32 stays
+online, the ESP32 keeps publishing its own health readings, each of those
+made the router republish the object, and every republish reported the last
+`pv_power_w` again. Home Assistant couldn't tell a sensor that had stopped
+from one that was steady. It also matches the router note's rule for `mean`
+("nothing is published if the window had no samples") better than repeating
+an old value did.
+
+A device should therefore send a heartbeat for its on-change fields, as the
+spec suggests. One that only ever sends a field when it changes will see that
+field drop out of the object between changes. A running Home Assistant keeps
+showing the last value, but one that restarts shows `unknown` until the next
+change.
+
+## 26. Discovery details settled against a running Home Assistant (WP4)
+
+Decision 19 said the Discovery templates were unverified. They've now been
+checked against Home Assistant 2026.12 in the rehearsal, which changed three
+things:
+
+- **Entity IDs are fixed.** Each config sets `default_entity_id` to
+  `<component>.<device_id>_<sensor_id>`, for example
+  `sensor.sigen_inverter_pv_power_w`. Without it, Home Assistant builds the ID
+  from the device and entity names, and the alert automations couldn't rely
+  on it.
+- **Every routed sensor that isn't a boolean or an enum gets `state_class:
+  measurement`** unless its config says otherwise. Home Assistant only
+  ignores an empty template result for sensors it expects to be numeric.
+- **An enum's template repeats the entity's current state** when its sensor
+  isn't in the object. An empty result made Home Assistant log a warning each
+  time.
+
+Checked and working: a partial object leaves the other entities alone and
+logs nothing, an unlabelled enum code shows as unknown, entities go
+unavailable with the device, and each alert fires at its threshold.
+
+## 27. Home Assistant's disk and memory sensors are `command_line` sensors (WP4)
+
+The hub note names the System Monitor integration. It can only be set up in
+the UI now, its disk entities start disabled, and their IDs come from the UI.
+An alert in YAML couldn't name them reliably, so `sensor.hub_disk_used` and
+`sensor.hub_memory_used` read the same figures with `df` and
+`/proc/meminfo`. The MQTT broker login is the one thing that still has to be
+entered in the UI: `deploy/homeassistant/README.md`.
+
+## 28. The Pi's stack (WP4)
+
+- **Every published port is bound to `HUB_BIND_IP`**, the Pi's LAN address.
+  The cost is that the address must exist before Docker starts: see
+  `deploy/README.md`. Setting it to `0.0.0.0` would remove that dependency
+  and listen on every interface.
+- **Home Assistant is the exception.** With host networking its web UI
+  listens on every interface the Pi has, behind its own login. It can't be
+  bound from the repo: Home Assistant 2026.12 imports a `http:` block from
+  YAML once, as a change that must be confirmed in the UI within 5 minutes,
+  and ignores it afterwards. The rehearsal showed it reverting. Narrowing it
+  is a UI step, in `deploy/homeassistant/README.md`.
+- **The Postgres targets are command-line flags**, which override what
+  `timescaledb-tune` writes on first start. `check-postgres-tuning` shows the
+  targets, the running values and the tuner's choices together.
+- **`pg_hba.conf` has exactly the note's two network rules**: `router` from
+  the Compose network and `analyst` from the Mac's address. The owner has no
+  network rule. `migrate` connects over Postgres's Unix socket, through a
+  volume it shares with the database container, and runs with no network.
+  There's also a rule for the container's own loopback, for the health check.
+- **The Compose network has a fixed subnet** (`HUB_NETWORK_SUBNET`), so
+  `pg_hba.conf` can name it.
+- **Mosquitto's `password_file` and `acl_file` live in the data folder**,
+  owned by Mosquitto's user and private to it. `prepare-data-dir` puts them
+  there, working inside a container so it needs no sudo. Mounted straight
+  from the repo, Mosquitto warns about their ownership and says a later
+  version will refuse them.
+- **`max_queued_bytes` is set to 64MB** next to the note's
+  `max_queued_messages 100000`. 100,000 inverter messages is well over the
+  container's 128MB limit, so the count alone wouldn't stop the broker being
+  killed during a long router outage.
+- **The firmware server refuses everything but `GET`**, including `HEAD`, and
+  only serves `firmware/<device_type>/<file>.bin` and `.sha256`.
+- **`.env` is made by `make-env`** from a filled-in copy of `.env.example`,
+  reading each `op://` value with `op read`. `make-password-file` hashes with
+  `mosquitto_passwd -U`, so a password is never on a command line.
+- **`acl_file`s are generated and committed**, for the dev broker and the
+  Pi's, with a test that fails if either is out of date (`make acl`). Device
+  rules are `pattern` lines, as the hub note says. A pattern applies to every
+  login, so the three service logins also get `telemetry/<own name>/#` and
+  `cmd/<own name>/#`, which nothing reads.
+
+## 29. What Home Assistant gets from the inverter (WP4)
+
+`deploy/router.toml` is a first allowlist. The notes fix the modes for the
+state and alarm fields (`change`) and the example throttles for power and
+SOC. The rest is a starting point to adjust once it's in use:
+
+| Sensors | Mode |
+|---|---|
+| The four power flows | 10s mean |
+| `battery_soc_pct` | 60s last |
+| Run state, grid mode, EMS mode, grid sensor, and the 12 alarm words | change, 5-minute heartbeat |
+| The six lifetime energy counters | 5-minute last, as `total_increasing` energy |
+| The ESP32's eight health readings | 60s last |
+| The hub's seven health metrics | pass-through (they arrive every 15 minutes) |
+
+Voltages, currents, temperatures, the config registers and everything else
+are stored but not sent. The health reading names are the ESP32 note's, and
+WP5 has to use the same ones.

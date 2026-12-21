@@ -1,0 +1,30 @@
+#!/bin/sh
+# A stand-in for the 1Password CLI, for rehearsing the deploy stack and for
+# tests. It answers `op read op://<vault>/<item>/<field>` with a throwaway
+# password, made up the first time an item is asked for and kept in
+# deploy/.dev-secrets (which git ignores).
+#
+#   OP=scripts/dev-op scripts/make-env …
+#
+# It never talks to 1Password.
+set -eu
+
+if [ "${1:-}" != "read" ] || [ $# -ne 2 ]; then
+    echo "dev-op: only \`read <reference>\` is supported" >&2
+    exit 2
+fi
+reference=$2
+case "$reference" in
+    op://*/*/password) ;;
+    *) echo "dev-op: not a password reference: $reference" >&2; exit 1 ;;
+esac
+item=${reference%/password}
+item=${item##*/}
+
+secrets=${DEV_OP_SECRETS:-$(dirname "$0")/../.dev-secrets}
+umask 077
+touch "$secrets"
+if ! grep -q "^$item=" "$secrets"; then
+    printf '%s=%s\n' "$item" "$(openssl rand -hex 16)" >> "$secrets"
+fi
+sed -n "s/^$item=//p" "$secrets" | head -1

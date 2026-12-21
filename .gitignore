@@ -6,6 +6,7 @@ target/
 .env.*
 !.env.example
 password_file
+.dev-secrets
 *.pem
 live-cert/
 

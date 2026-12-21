@@ -1,0 +1,137 @@
+# The router's config on the Pi: which devices exist, and what Home Assistant
+# gets from them. Everything a device publishes is stored whether or not it's
+# listed here.
+#
+# The broker's acl_file is generated from this file (`make acl`), so the
+# router and the broker agree on each device's class.
+
+[[device]]
+id = "sigen_inverter"
+class = "guarded"            # read-only in V1; battery commands must go through the router later
+name = "Sigenergy inverter"
+
+# --- Power flows: published at 1Hz, averaged over 10s for Home Assistant ----
+
+[[route]]
+device = "sigen_inverter"
+sensors = ["grid_power_w", "load_power_w", "battery_power_w", "pv_power_w"]
+throttle = "10s"
+mode = "mean"
+
+[route.discovery]
+grid_power_w = { name = "Grid power", device_class = "power", unit = "W", state_class = "measurement" }
+load_power_w = { name = "Load power", device_class = "power", unit = "W", state_class = "measurement" }
+battery_power_w = { name = "Battery power", device_class = "power", unit = "W", state_class = "measurement" }
+pv_power_w = { name = "PV power", device_class = "power", unit = "W", state_class = "measurement" }
+
+[[route]]
+device = "sigen_inverter"
+sensors = ["battery_soc_pct"]
+throttle = "60s"
+mode = "last"
+
+[route.discovery]
+battery_soc_pct = { name = "Battery charge", device_class = "battery", unit = "%", state_class = "measurement" }
+
+# --- State and alarms: at once on change, with a 5-minute heartbeat ----------
+
+[[route]]
+device = "sigen_inverter"
+sensors = ["run_state", "grid_mode", "ems_work_mode", "grid_sensor_connected"]
+throttle = "5m"
+mode = "change"
+
+[route.discovery]
+run_state = { name = "Run state", value_labels = { "0" = "standby", "1" = "running", "2" = "fault", "3" = "shutdown", "7" = "environmental abnormality" } }
+grid_mode = { name = "Grid mode", value_labels = { "0" = "on-grid", "1" = "off-grid (auto)", "2" = "off-grid (manual)" } }
+ems_work_mode = { name = "EMS work mode", value_labels = { "0" = "max self-consumption", "1" = "AI", "2" = "TOU", "5" = "full feed-in", "6" = "VPP", "7" = "remote EMS", "9" = "custom" } }
+grid_sensor_connected = { name = "Grid sensor", component = "binary_sensor", device_class = "connectivity" }
+
+# Raw alarm bitmasks. 0 means no alarm.
+[[route]]
+device = "sigen_inverter"
+sensors = [
+    "plant_alarm1", "plant_alarm2", "plant_alarm3", "plant_alarm4",
+    "plant_alarm5", "plant_alarm6", "plant_alarm7",
+    "inverter_alarm1", "inverter_alarm2", "inverter_alarm3",
+    "inverter_alarm4", "inverter_alarm5",
+]
+throttle = "5m"
+mode = "change"
+
+# --- Lifetime energy counters, for Home Assistant's energy dashboard --------
+
+[[route]]
+device = "sigen_inverter"
+sensors = [
+    "pv_energy_total_wh",
+    "load_energy_total_wh",
+    "battery_charge_energy_total_wh",
+    "battery_discharge_energy_total_wh",
+    "grid_import_energy_total_wh",
+    "grid_export_energy_total_wh",
+]
+throttle = "5m"
+mode = "last"
+
+[route.discovery]
+pv_energy_total_wh = { name = "PV energy", device_class = "energy", unit = "Wh", state_class = "total_increasing" }
+load_energy_total_wh = { name = "Load energy", device_class = "energy", unit = "Wh", state_class = "total_increasing" }
+battery_charge_energy_total_wh = { name = "Battery charge energy", device_class = "energy", unit = "Wh", state_class = "total_increasing" }
+battery_discharge_energy_total_wh = { name = "Battery discharge energy", device_class = "energy", unit = "Wh", state_class = "total_increasing" }
+grid_import_energy_total_wh = { name = "Grid import energy", device_class = "energy", unit = "Wh", state_class = "total_increasing" }
+grid_export_energy_total_wh = { name = "Grid export energy", device_class = "energy", unit = "Wh", state_class = "total_increasing" }
+
+# --- The ESP32's own health: published every 60s ----------------------------
+
+[[route]]
+device = "sigen_inverter"
+sensors = [
+    "modbus_latency_p50_ms",
+    "modbus_latency_p95_ms",
+    "modbus_dead_ticks",
+    "modbus_reconnects",
+    "buffer_samples",
+    "buffer_samples_dropped",
+    "uptime_s",
+    "free_heap_bytes",
+]
+throttle = "60s"
+mode = "last"
+
+[route.discovery]
+modbus_latency_p50_ms = { name = "Modbus latency p50", device_class = "duration", unit = "ms" }
+modbus_latency_p95_ms = { name = "Modbus latency p95", device_class = "duration", unit = "ms" }
+modbus_dead_ticks = { name = "Modbus dead ticks" }
+modbus_reconnects = { name = "Modbus reconnects" }
+buffer_samples = { name = "Buffered samples" }
+buffer_samples_dropped = { name = "Buffered samples dropped" }
+uptime_s = { name = "Uptime", device_class = "duration", unit = "s" }
+free_heap_bytes = { name = "Free heap", device_class = "data_size", unit = "B" }
+
+# --- The hub's own health: published every 15 minutes -----------------------
+#
+# Home Assistant alerts on these (deploy/homeassistant/packages). They arrive
+# so rarely that there's nothing to throttle.
+
+[[route]]
+device = "hub"
+sensors = [
+    "db_open_chunk_bytes",
+    "db_total_bytes",
+    "db_compression_ratio",
+    "db_rows_per_day",
+    "db_duplicates_dropped",
+    "buffer_rows_dropped",
+    "messages_rejected",
+]
+throttle = "0s"
+
+[route.discovery]
+db_open_chunk_bytes = { name = "Open chunk size", device_class = "data_size", unit = "B" }
+db_total_bytes = { name = "Readings table size", device_class = "data_size", unit = "B" }
+db_compression_ratio = { name = "Compression ratio" }
+db_rows_per_day = { name = "Rows per day" }
+db_duplicates_dropped = { name = "Duplicates dropped" }
+buffer_rows_dropped = { name = "Buffer rows dropped" }
+messages_rejected = { name = "Messages rejected" }

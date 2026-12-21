@@ -46,3 +46,21 @@ telemetry/sigen_inverter/state`.
   share of the open chunk taken by the default `time` index (WP6, after the
   history import).
 - Everything again on the Pi, after the cutover (WP8).
+
+## The Pi's stack, idle (WP4, 2026-12-21)
+
+From the rehearsal of `deploy/` on the Mac: every service up with its limit,
+one device message stored, nothing else going on. Against the hub note's
+memory budget:
+
+| Service | Idle | Limit | Note's estimate |
+|---|---|---|---|
+| Home Assistant | 385–520MiB | 1.2GB | 0.5–1GB |
+| TimescaleDB | 40–50MiB | 1.5GB | 0.8–1.2GB |
+| Mosquitto | 1.5MiB | 128MB | under 50MB |
+| Router | 1.3MiB | 256MB | under 100MB |
+| Firmware server | 2.1MiB | 32MB | under 10MB |
+
+Home Assistant is the only one near its estimate at idle, and it has no
+devices or history yet. TimescaleDB's figure means little until it holds
+data: `shared_buffers` alone is 384MB once it fills.

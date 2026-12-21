@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: help check fmt fmt-check clippy test doc image dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration
+.PHONY: help check fmt fmt-check clippy test doc image acl dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -33,6 +33,24 @@ IMAGE_PLATFORM ?= linux/arm64
 
 image: ## Build the router image (which also holds the migrate tool)
 	docker buildx build --platform $(IMAGE_PLATFORM) -f router/Dockerfile -t home-hub/router --load .
+
+# --- Broker access rules -----------------------------------------------------
+
+acl: ## Regenerate the brokers' acl_files from the router configs
+	$(CARGO) run --quiet -p acl-gen -- dev/router.toml > dev/mosquitto/acl_file
+	$(CARGO) run --quiet -p acl-gen -- deploy/router.toml > deploy/mosquitto/acl_file
+
+test-acl: ## Check the generated ACL in a real Mosquitto (needs Docker)
+	$(CARGO) test -p acl-gen --test real_mosquitto -- --ignored
+
+# --- The Pi's stack, rehearsed on this machine ---------------------------------
+
+deploy-rehearse: image ## Start deploy/ with throwaway values and check it (needs Docker)
+	deploy/scripts/rehearse up
+	deploy/scripts/rehearse check
+
+deploy-rehearse-down: ## Stop the rehearsal and delete its data
+	deploy/scripts/rehearse down
 
 # --- Local dev stack ---------------------------------------------------------
 

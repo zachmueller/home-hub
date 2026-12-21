@@ -1,0 +1,145 @@
+# The hub's own monitoring: disk and memory sensors, and the alerts from the
+# hub design note's "Monitoring" section.
+#
+# The entity IDs used here are fixed. The router's Discovery configs set
+# `default_entity_id` to <component>.<device_id>_<sensor_id>, and the two
+# command_line sensors are named below.
+
+command_line:
+  # How full the SSD is. Raw data is kept for ever, so a full disk would
+  # otherwise stop Postgres with no warning. /hub-data is the SSD's data
+  # folder, mounted read-only.
+  - sensor:
+      name: Hub disk used
+      unique_id: hub_disk_used
+      command: "df -P /hub-data | awk 'NR==2 { gsub(\"%\", \"\", $5); print $5 }'"
+      unit_of_measurement: "%"
+      state_class: measurement
+      scan_interval: 300
+
+  # The Pi's memory in use. A container sees the host's /proc/meminfo.
+  - sensor:
+      name: Hub memory used
+      unique_id: hub_memory_used
+      command: "awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { printf \"%.0f\", (t - a) / t * 100 }' /proc/meminfo"
+      unit_of_measurement: "%"
+      state_class: measurement
+      scan_interval: 60
+
+script:
+  # Every alert below goes through this, so there's one place to change how
+  # alerts are delivered. It always leaves a notification in Home Assistant's
+  # own UI. To also get them on a phone, add a second action here, for example
+  # `notify.mobile_app_<your phone>` with the same title and message.
+  hub_alert:
+    alias: "Hub: send an alert"
+    mode: queued
+    fields:
+      alert_id:
+        description: Stable ID, so a repeat replaces the earlier notification.
+      title:
+        description: Short title.
+      message:
+        description: What happened and what to do.
+    sequence:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ alert_id }}"
+          title: "{{ title }}"
+          message: "{{ message }}"
+
+automation:
+  - id: hub_disk_above_80
+    alias: "Hub: disk above 80%"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.hub_disk_used
+        above: 80
+    actions:
+      - action: script.hub_alert
+        data:
+          alert_id: hub_disk
+          title: "Hub disk is {{ states('sensor.hub_disk_used') }}% full"
+          message: >-
+            The SSD is past 80%. Raw data is kept for ever, so decide on
+            archiving old chunks or a larger disk before Postgres runs out of
+            space.
+
+  # 250MB: plan a shorter chunk interval. (Postgres megabytes: 250 * 1024^2.)
+  - id: hub_open_chunk_above_250mb
+    alias: "Hub: open chunk above 250MB"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.hub_db_open_chunk_bytes
+        above: 262144000
+    actions:
+      - action: script.hub_alert
+        data:
+          alert_id: hub_open_chunk
+          title: "Hub: the open database chunk has passed 250MB"
+          message: >-
+            Plan a shorter chunk interval. At 384MB the open chunk no longer
+            fits in Postgres's shared buffers and inserts slow down. See the
+            store design note, "Chunk size".
+
+  # 384MB: shorten it now. This is shared_buffers.
+  - id: hub_open_chunk_above_384mb
+    alias: "Hub: open chunk above 384MB"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.hub_db_open_chunk_bytes
+        above: 402653184
+    actions:
+      - action: script.hub_alert
+        data:
+          alert_id: hub_open_chunk
+          title: "Hub: the open database chunk has passed 384MB"
+          message: >-
+            Shorten the chunk interval now:
+            SELECT set_chunk_time_interval('sensor_readings', INTERVAL '6 hours');
+            It only affects new chunks, so it's safe at any time.
+
+  # The counter is a total per 15-minute report, so any value above 0 means
+  # rows were lost in that interval.
+  - id: hub_buffer_rows_dropped
+    alias: "Hub: the router dropped rows"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.hub_buffer_rows_dropped
+        above: 0
+    actions:
+      - action: script.hub_alert
+        data:
+          alert_id: hub_buffer_rows_dropped
+          title: "Hub: the router dropped {{ states('sensor.hub_buffer_rows_dropped') | int(0) }} rows"
+          message: >-
+            TimescaleDB was unreachable for long enough that the router's
+            buffer filled and it started dropping the oldest readings. Check
+            that Postgres is up and that the disk isn't full.
+
+  # "Running" isn't "working": the ESP32 can be online while the inverter
+  # isn't answering. The entity is `unavailable` while the device is offline,
+  # so this only fires while its availability is online.
+  #
+  # `last_reported` moves each time the router reports the value, even when
+  # it hasn't changed. The router stops reporting a sensor 30 seconds after
+  # its last reading, so 90 seconds without a report is 2 minutes without a
+  # reading. Templates that use now() are checked once a minute.
+  - id: sigen_inverter_no_fresh_data
+    alias: "Inverter: no PV power reading for 2 minutes"
+    triggers:
+      - trigger: template
+        value_template: >-
+          {% set entity = states.sensor.sigen_inverter_pv_power_w %}
+          {{ entity is not none
+             and entity.state not in ['unavailable', 'unknown']
+             and (now() - entity.last_reported).total_seconds() > 90 }}
+    actions:
+      - action: script.hub_alert
+        data:
+          alert_id: sigen_inverter_no_fresh_data
+          title: "Inverter: no PV power reading for 2 minutes"
+          message: >-
+            The ESP32 is online but no pv_power_w has arrived for 2 minutes,
+            so the inverter probably isn't answering Modbus. Check the
+            inverter's wired port and its DHCP reservation.

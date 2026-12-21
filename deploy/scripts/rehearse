@@ -1,0 +1,191 @@
+#!/bin/sh
+# Rehearses the Pi's stack on a development machine, with throwaway values.
+#
+#   scripts/rehearse up      # make .env.dev and the data folder, start everything, migrate
+#   scripts/rehearse check   # check each service behaves as designed
+#   scripts/rehearse down    # stop it and delete the rehearsal's data
+#
+# After `up`, the stack is an ordinary Compose project:
+#
+#   docker compose --env-file .env.dev ps
+#
+# Passwords come from scripts/dev-op, a stand-in for the 1Password CLI, so
+# the real `make-env`, `make-password-file` and `prepare-data-dir` are what
+# get rehearsed. Nothing here touches 1Password.
+#
+# Needs the router image: run `make image` first.
+set -eu
+
+cd "$(dirname "$0")/.."
+repo=$(cd .. && pwd)
+
+# The rehearsal's own values. The data folder is a path on the machine the
+# Docker daemon runs on, which on a Mac is Docker's VM.
+data_dir=/var/lib/home-hub-rehearsal
+mqtt_port=21883
+pg_port=25432
+firmware_port=28080
+image=eclipse-mosquitto:2.0.23
+
+compose() { docker compose --env-file .env.dev "$@"; }
+secret() { sed -n "s/^$1=//p" .dev-secrets; }
+
+up() {
+    docker image inspect home-hub/router >/dev/null 2>&1 || {
+        echo "rehearse: no home-hub/router image. Run \`make image\` first." >&2
+        exit 1
+    }
+
+    sed -e 's|^HUB_BIND_IP=.*|HUB_BIND_IP=127.0.0.1|' \
+        -e "s|^HUB_DATA_DIR=.*|HUB_DATA_DIR=$data_dir|" \
+        -e 's|^PG_HBA_ANALYST_ADDRESS=.*|PG_HBA_ANALYST_ADDRESS=172.30.0.1/32|' \
+        -e "s|^FIRMWARE_BASE_URL=.*|FIRMWARE_BASE_URL=http://127.0.0.1:$firmware_port/firmware/|" \
+        -e "s|^MQTT_PORT=.*|MQTT_PORT=$mqtt_port|" \
+        -e "s|^PG_PORT=.*|PG_PORT=$pg_port|" \
+        -e "s|^FIRMWARE_PORT=.*|FIRMWARE_PORT=$firmware_port|" \
+        .env.example > .env.dev.tpl
+    OP=scripts/dev-op scripts/make-env .env.dev.tpl .env.dev
+
+    password_file=$(mktemp)
+    trap 'rm -f "$password_file"' EXIT
+    (cd "$repo" && OP=deploy/scripts/dev-op deploy/scripts/make-password-file deploy/router.toml "$password_file")
+    scripts/prepare-data-dir "$data_dir" "$password_file" mosquitto/acl_file
+
+    compose up -d --wait timescaledb mosquitto
+    compose run --rm migrate
+    compose up -d
+    echo "rehearse: up. Try \`scripts/rehearse check\`." >&2
+}
+
+failures=0
+check() {
+    # check <what> <expected> <actual>
+    if [ "$2" = "$3" ]; then
+        printf '  ok    %s\n' "$1"
+    else
+        printf '  FAIL  %s: expected %s, got %s\n' "$1" "$2" "$3"
+        failures=$((failures + 1))
+    fi
+}
+
+checks() {
+    set -a; . ./.env.dev; set +a
+
+    echo "Services"
+    for service in mosquitto timescaledb router homeassistant firmware; do
+        state=$(docker inspect "home-hub-$service-1" --format '{{.State.Status}}' 2>/dev/null || echo missing)
+        check "$service is running" running "$state"
+        limit=$(docker inspect "home-hub-$service-1" --format '{{.HostConfig.Memory}}' 2>/dev/null || echo 0)
+        [ "$limit" -gt 0 ] && limited=yes || limited=no
+        check "$service has a memory limit" yes "$limited"
+        policy=$(docker inspect "home-hub-$service-1" --format '{{.HostConfig.RestartPolicy.Name}}' 2>/dev/null || echo none)
+        check "$service restarts unless stopped" unless-stopped "$policy"
+    done
+    exposed=$(docker ps --filter name=home-hub- --format '{{.Ports}}' | tr ',' '\n' | grep -- '->' | grep -cv '127.0.0.1:' || true)
+    check "every published port is on the bind address" 0 "$exposed"
+
+    echo "Postgres"
+    psql_from() {
+        # psql_from <docker network> <host> <port> <user> <password>
+        docker run --rm --network "$1" -e PGPASSWORD="$5" -e PGCONNECT_TIMEOUT=5 \
+            timescale/timescaledb:2.32.3-pg16 \
+            psql -h "$2" -p "$3" -U "$4" -d "$PG_DATABASE" -At -c 'select current_user' 2>&1 | tail -1
+    }
+    rejected() { case "$1" in *"no pg_hba.conf entry"*) echo rejected ;; *) echo "$1" ;; esac; }
+    check "router connects from the Compose network" router \
+        "$(psql_from home-hub_hub timescaledb 5432 router "$PG_ROUTER_PASSWORD")"
+    check "the owner can't connect over TCP" rejected \
+        "$(rejected "$(psql_from home-hub_hub timescaledb 5432 "$PG_OWNER_USER" "$PG_OWNER_PASSWORD")")"
+    check "analyst can't connect from the Compose network" rejected \
+        "$(rejected "$(psql_from home-hub_hub timescaledb 5432 analyst "$PG_ANALYST_PASSWORD")")"
+    check "analyst connects from its allowed address" analyst \
+        "$(psql_from host 127.0.0.1 "$PG_PORT" analyst "$PG_ANALYST_PASSWORD")"
+    case "$(psql_from host 127.0.0.1 "$PG_PORT" analyst wrong)" in
+        *"password authentication failed"*) wrong=refused ;; *) wrong=accepted ;;
+    esac
+    check "a wrong password is refused" refused "$wrong"
+    owner_sql() {
+        compose exec -T timescaledb sh -c \
+            "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c \"$1\""
+    }
+    check "the migrations are applied" 5 "$(owner_sql 'select count(*) from schema_migrations')"
+    check "TimescaleDB's usage reporting is off" off "$(owner_sql 'show timescaledb.telemetry_level')"
+    if scripts/check-postgres-tuning --env-file .env.dev >/dev/null 2>&1; then tuned=yes; else tuned=no; fi
+    check "the tuning targets are in force" yes "$tuned"
+
+    echo "Firmware server"
+    docker run --rm --network none -v "$data_dir/firmware:/f" "$image" sh -c \
+        'mkdir -p /f/rehearsal && printf fake-image > /f/rehearsal/0.0.1.bin &&
+         (cd /f/rehearsal && sha256sum 0.0.1.bin > 0.0.1.bin.sha256) && echo x > /f/notes.txt && chmod -R a+rX /f'
+    base="http://127.0.0.1:$FIRMWARE_PORT"
+    code() { curl -s -m 5 -o /dev/null -w '%{http_code}' "$@"; }
+    check "GET an image" 200 "$(code "$base/firmware/rehearsal/0.0.1.bin")"
+    check "GET its .sha256" 200 "$(code "$base/firmware/rehearsal/0.0.1.bin.sha256")"
+    check "a missing image is 404" 404 "$(code "$base/firmware/rehearsal/9.9.9.bin")"
+    check "no directory listing" 404 "$(code "$base/firmware/rehearsal/")"
+    check "other files aren't served" 404 "$(code "$base/firmware/notes.txt")"
+    check "path traversal goes nowhere" 404 "$(code --path-as-is "$base/firmware/rehearsal/../../etc/passwd")"
+    check "POST is refused" 405 "$(code -X POST -d x "$base/firmware/rehearsal/0.0.1.bin")"
+    check "PUT is refused" 405 "$(code -X PUT -d x "$base/firmware/rehearsal/new.bin")"
+    check "DELETE is refused" 405 "$(code -X DELETE "$base/firmware/rehearsal/0.0.1.bin")"
+    readonly_mount=$(compose exec -T firmware sh -c 'touch /srv/firmware/x 2>/dev/null && echo writable || echo read-only')
+    check "the firmware folder is read-only to the server" read-only "$readonly_mount"
+
+    echo "Broker and router"
+    pub() { compose exec -T mosquitto mosquitto_pub -h 127.0.0.1 "$@" 2>&1 | head -1; }
+    case "$(pub -t telemetry/sigen_inverter/state -m x)" in
+        *"not authorised"*) anonymous=refused ;; *) anonymous=accepted ;;
+    esac
+    check "an anonymous client is refused" refused "$anonymous"
+    device_password=$(secret mqtt-sigen_inverter)
+    marker=$(date +%s)
+    ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+    pub -u sigen_inverter -P "$device_password" -q 1 -t telemetry/sigen_inverter/state \
+        -m "{\"v\":1,\"ts\":\"$ts\",\"readings\":{\"rehearsal_marker\":$marker}}" >/dev/null
+    pub -u sigen_inverter -P "$device_password" -q 1 -t telemetry/other_device/state \
+        -m "{\"v\":1,\"ts\":\"$ts\",\"readings\":{\"rehearsal_marker\":$marker}}" >/dev/null
+    sleep 4
+    check "a device's reading reaches the database through the router" 1 \
+        "$(owner_sql "select count(*) from readings where device_id = 'sigen_inverter' and sensor_id = 'rehearsal_marker' and value = $marker")"
+    check "a device can't publish as another device" 0 \
+        "$(owner_sql "select count(*) from readings where device_id = 'other_device'")"
+
+    echo "Home Assistant"
+    if compose exec -T homeassistant python -m homeassistant --script check_config -c /config 2>&1 |
+        grep -qiE 'error|invalid|failed'; then config=errors; else config=valid; fi
+    check "the configuration is valid" valid "$config"
+    # It takes a while to come up the first time.
+    answering=no
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        answering=$(compose exec -T homeassistant sh -c \
+            "python3 -c 'import urllib.request as u; print(u.urlopen(\"http://127.0.0.1:8123/manifest.json\", timeout=5).status)'" 2>/dev/null || echo no)
+        [ "$answering" = 200 ] && break
+        sleep 5
+    done
+    check "its web UI answers" 200 "$answering"
+    disk=$(compose exec -T homeassistant sh -c "df -P /hub-data | awk 'NR==2 { gsub(\"%\", \"\", \$5); print \$5 }'")
+    case "$disk" in ''|*[!0-9]*) sees=no ;; *) sees=yes ;; esac
+    check "it can read the data disk's usage" yes "$sees"
+
+    if [ "$failures" -eq 0 ]; then
+        echo "rehearse: every check passed"
+    else
+        echo "rehearse: $failures check(s) failed" >&2
+        exit 1
+    fi
+}
+
+down() {
+    [ -e .env.dev ] && compose --profile tools down --volumes --remove-orphans
+    docker run --rm --network none -v "$(dirname "$data_dir"):/parent" "$image" \
+        rm -rf "/parent/$(basename "$data_dir")"
+    rm -f .env.dev .env.dev.tpl .dev-secrets
+    echo "rehearse: stopped, and the rehearsal's data is deleted" >&2
+}
+
+case "${1:-}" in
+    up) up ;;
+    check) checks ;;
+    down) down ;;
+    *) echo "usage: rehearse up|check|down" >&2; exit 2 ;;
+esac
