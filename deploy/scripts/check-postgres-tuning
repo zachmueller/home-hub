@@ -33,7 +33,7 @@ for target in $targets; do
     name=${target%%=*}
     want=${target#*=}
     running=$($compose exec -T timescaledb sh -c \
-        "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c 'SHOW $name'")
+        "PGPASSWORD=\"\$(cat /run/secrets/pg_owner_password)\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c 'SHOW $name'")
     tuned=$(printf '%s\n' "$tuned_conf" | sed -n "s/^$name = '\{0,1\}\([^'[:space:]]*\).*/\1/p" | tail -1)
     mark=""
     if [ "$running" != "$want" ]; then

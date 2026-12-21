@@ -26,7 +26,8 @@ pub struct Settings {
     pub mqtt_host: String,
     /// `MQTT_PORT`. Defaults to 1883.
     pub mqtt_port: u16,
-    /// `MQTT_ROUTER_PASSWORD`.
+    /// `MQTT_ROUTER_PASSWORD`, or the contents of the file
+    /// `MQTT_ROUTER_PASSWORD_FILE` names.
     pub mqtt_password: String,
     /// `ROUTER_MQTT_CLIENT_ID`. Defaults to `router`. It must stay the same
     /// from one run to the next, or the broker's queue for the persistent
@@ -39,7 +40,8 @@ pub struct Settings {
     pub pg_port: u16,
     /// `PG_DATABASE`.
     pub pg_database: String,
-    /// `PG_ROUTER_PASSWORD`.
+    /// `PG_ROUTER_PASSWORD`, or the contents of the file `PG_ROUTER_PASSWORD_FILE`
+    /// names.
     pub pg_password: String,
 
     /// `FIRMWARE_BASE_URL`: OTA commands are only forwarded if their URL is
@@ -97,6 +99,15 @@ impl Settings {
             }
         };
 
+        // `<NAME>_FILE`, if set, names a file holding the value (a Compose
+        // secret), which keeps the password out of the environment.
+        let secret = |name: &str| -> Result<String> {
+            match optional(&format!("{name}_FILE")) {
+                Some(path) => read_secret_file(&path).with_context(|| format!("{name}_FILE")),
+                None => required(name),
+            }
+        };
+
         let firmware_base_url = required("FIRMWARE_BASE_URL")?;
         ensure!(
             firmware_base_url.ends_with('/'),
@@ -109,13 +120,13 @@ impl Settings {
                 .into(),
             mqtt_host: required("MQTT_HOST")?,
             mqtt_port: port("MQTT_PORT", 1883)?,
-            mqtt_password: required("MQTT_ROUTER_PASSWORD")?,
+            mqtt_password: secret("MQTT_ROUTER_PASSWORD")?,
             mqtt_client_id: optional("ROUTER_MQTT_CLIENT_ID")
                 .unwrap_or_else(|| MQTT_LOGIN.to_owned()),
             pg_host: required("PG_HOST")?,
             pg_port: port("PG_PORT", 5432)?,
             pg_database: required("PG_DATABASE")?,
-            pg_password: required("PG_ROUTER_PASSWORD")?,
+            pg_password: secret("PG_ROUTER_PASSWORD")?,
             firmware_base_url,
             flush_interval: duration("ROUTER_FLUSH_INTERVAL", Duration::from_secs(2))?,
             flush_max_rows: count("ROUTER_FLUSH_MAX_ROWS", 5_000)?,
@@ -136,6 +147,18 @@ impl Settings {
         );
         Ok(settings)
     }
+}
+
+/// Reads a secret from a file: its contents, less one trailing line break.
+/// An empty file is an error.
+pub fn read_secret_file(path: &str) -> Result<String> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+    let value = text
+        .strip_suffix('\n')
+        .map(|rest| rest.strip_suffix('\r').unwrap_or(rest))
+        .unwrap_or(&text);
+    ensure!(!value.is_empty(), "{path} is empty");
+    Ok(value.to_owned())
 }
 
 #[cfg(test)]
@@ -231,6 +254,39 @@ mod tests {
             let message = format!("{:#}", result.err().unwrap());
             assert_eq!(message, format!("{missing} is not set"));
         }
+    }
+
+    #[test]
+    fn a_password_can_come_from_a_file() {
+        let path = std::env::temp_dir().join(format!("router-secret-{}", std::process::id()));
+        std::fs::write(&path, "pg-from-file\n").unwrap();
+        let file = path.to_str().unwrap().to_owned();
+        let settings = Settings::from_lookup(|name| {
+            if name == "PG_ROUTER_PASSWORD_FILE" {
+                Some(file.clone())
+            } else {
+                lookup(REQUIRED, &[])(name)
+            }
+        })
+        .unwrap();
+        assert_eq!(settings.pg_password, "pg-from-file");
+
+        std::fs::write(&path, "").unwrap();
+        let message = format!(
+            "{:#}",
+            Settings::from_lookup(|name| {
+                if name == "PG_ROUTER_PASSWORD_FILE" {
+                    Some(file.clone())
+                } else {
+                    lookup(REQUIRED, &[])(name)
+                }
+            })
+            .err()
+            .unwrap()
+        );
+        assert!(message.contains("PG_ROUTER_PASSWORD_FILE"), "{message}");
+        assert!(message.contains("is empty"), "{message}");
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

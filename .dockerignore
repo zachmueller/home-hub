@@ -1,12 +1,21 @@
 # Keep the build context small, and keep secrets and local data out of it.
+# Patterns here only match at the root of the context unless they start with
+# **/, so every secret pattern does.
 target/
 .git/
-.env
-.env.*
 data/
-password_file
-*.pem
-live-cert/
-*.bin
 firmware/
 docs/
+**/.env
+**/.env.*
+!**/.env.example
+**/.dev-secrets
+**/password_file
+**/*.pem
+**/*.key
+**/*.crt
+**/*.csr
+**/*.srl
+**/certs/
+**/live-cert/
+**/*.bin

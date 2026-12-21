@@ -6,6 +6,10 @@
 //! - `PG_OWNER_USER`, `PG_OWNER_PASSWORD`: the role that owns the schema
 //! - `PG_ROUTER_PASSWORD`, `PG_ANALYST_PASSWORD`: set as those roles' passwords
 //!
+//! Each password can instead come from a file named by the same variable with
+//! `_FILE` on the end (`PG_OWNER_PASSWORD_FILE`, say), which is how the Pi's
+//! Compose file passes them, as secrets.
+//!
 //! Safe to run again at any time: migrations already applied are skipped.
 
 use anyhow::Result;

@@ -246,6 +246,17 @@ impl Config {
             }
         };
 
+        // `<NAME>_FILE`, if set, names a file holding the value (a Compose
+        // secret), which keeps the password out of the environment.
+        let secret = |name: &str| -> Result<Option<String>> {
+            match optional(&format!("{name}_FILE")) {
+                Some(path) => read_secret_file(&path)
+                    .with_context(|| format!("{name}_FILE"))
+                    .map(Some),
+                None => Ok(optional(name)),
+            }
+        };
+
         let port = match optional("PG_PORT") {
             Some(port) => port
                 .parse()
@@ -255,7 +266,7 @@ impl Config {
         let mut role_passwords = BTreeMap::new();
         for role in MANAGED_ROLES {
             let name = format!("PG_{}_PASSWORD", role.to_ascii_uppercase());
-            if let Some(password) = optional(&name) {
+            if let Some(password) = secret(&name)? {
                 role_passwords.insert(role, password);
             }
         }
@@ -264,10 +275,22 @@ impl Config {
             port,
             database: required("PG_DATABASE")?,
             owner_user: required("PG_OWNER_USER")?,
-            owner_password: required("PG_OWNER_PASSWORD")?,
+            owner_password: secret("PG_OWNER_PASSWORD")?.context("PG_OWNER_PASSWORD is not set")?,
             role_passwords,
         })
     }
+}
+
+/// Reads a secret from a file: its contents, less one trailing line break.
+/// An empty file is an error.
+pub fn read_secret_file(path: &str) -> Result<String> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+    let value = text
+        .strip_suffix('\n')
+        .map(|rest| rest.strip_suffix('\r').unwrap_or(rest))
+        .unwrap_or(&text);
+    ensure!(!value.is_empty(), "{path} is empty");
+    Ok(value.to_owned())
 }
 
 /// Opens a connection, and drives it on a background task until the client is
@@ -359,6 +382,48 @@ mod tests {
         assert_eq!(config.owner_user, "postgres");
         assert_eq!(config.owner_password, "owner-pw");
         assert!(config.role_passwords.is_empty());
+    }
+
+    #[test]
+    fn passwords_can_come_from_files() {
+        let dir = std::env::temp_dir().join(format!("migrate-secrets-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let owner = dir.join("owner");
+        let router = dir.join("router");
+        let empty = dir.join("empty");
+        std::fs::write(&owner, "owner-from-file\n").unwrap();
+        std::fs::write(&router, "router-from-file\r\n").unwrap();
+        std::fs::write(&empty, "\n").unwrap();
+        let path = |p: &std::path::Path| p.to_str().unwrap().to_owned();
+        let (owner, router, empty) = (path(&owner), path(&router), path(&empty));
+
+        let vars = [
+            ("PG_DATABASE", "telemetry".to_owned()),
+            ("PG_OWNER_USER", "postgres".to_owned()),
+            // The file wins over the plain variable.
+            ("PG_OWNER_PASSWORD", "ignored".to_owned()),
+            ("PG_OWNER_PASSWORD_FILE", owner),
+            ("PG_ROUTER_PASSWORD_FILE", router),
+        ];
+        let config = Config::from_lookup(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.clone())
+        })
+        .unwrap();
+        assert_eq!(config.owner_password, "owner-from-file");
+        assert_eq!(config.role_passwords["router"], "router-from-file");
+
+        let error = Config::from_lookup(|name| match name {
+            "PG_DATABASE" => Some("telemetry".to_owned()),
+            "PG_OWNER_USER" => Some("postgres".to_owned()),
+            "PG_OWNER_PASSWORD_FILE" => Some(empty.clone()),
+            _ => None,
+        })
+        .err()
+        .unwrap();
+        assert!(format!("{error:#}").contains("is empty"), "{error:#}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

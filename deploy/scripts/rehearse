@@ -83,6 +83,19 @@ checks() {
     done
     exposed=$(docker ps --filter name=home-hub- --format '{{.Ports}}' | tr ',' '\n' | grep -- '->' | grep -cv '127.0.0.1:' || true)
     check "every published port is on the bind address" 0 "$exposed"
+    # Passwords reach the containers as secret files, so `docker inspect`
+    # (environment, mounts, labels) must not show any of them.
+    leaked=0
+    for name in PG_OWNER_PASSWORD PG_ROUTER_PASSWORD PG_ANALYST_PASSWORD MQTT_ROUTER_PASSWORD; do
+        value=$(sed -n "s/^$name=//p" .env.dev)
+        [ -n "$value" ] || continue
+        for service in mosquitto timescaledb router homeassistant firmware; do
+            if docker inspect "home-hub-$service-1" 2>/dev/null | grep -qF -- "$value"; then
+                leaked=$((leaked + 1))
+            fi
+        done
+    done
+    check "no password shows in docker inspect" 0 "$leaked"
 
     echo "Postgres"
     psql_from() {
@@ -106,7 +119,7 @@ checks() {
     check "a wrong password is refused" refused "$wrong"
     owner_sql() {
         compose exec -T timescaledb sh -c \
-            "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c \"$1\""
+            "PGPASSWORD=\"\$(cat /run/secrets/pg_owner_password)\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c \"$1\""
     }
     check "the migrations are applied" 6 "$(owner_sql 'select count(*) from schema_migrations')"
     check "TimescaleDB's usage reporting is off" off "$(owner_sql 'show timescaledb.telemetry_level')"

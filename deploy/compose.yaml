@@ -4,7 +4,9 @@
 #   docker compose --env-file .env run --rm migrate    # before the first start, and after upgrades
 #
 # Nothing here names an address, a port or a password: they all come from
-# .env (see .env.example). Every published port is bound to HUB_BIND_IP, the
+# .env (see .env.example). Passwords reach the containers as Compose secrets,
+# files under /run/secrets/, never as environment variables, so `docker
+# inspect` doesn't show them. Every published port is bound to HUB_BIND_IP, the
 # Pi's LAN address, never to every interface. The one exception is Home
 # Assistant, which uses host networking.
 #
@@ -80,9 +82,11 @@ services:
     environment:
       POSTGRES_DB: ${PG_DATABASE:?set in .env}
       POSTGRES_USER: ${PG_OWNER_USER:?set in .env}
-      POSTGRES_PASSWORD: ${PG_OWNER_PASSWORD:?set in .env}
+      # Only read on the first start, when the database is created.
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_owner_password
       PG_HBA_ROUTER_NETWORK: ${HUB_NETWORK_SUBNET:?set in .env}
       PG_HBA_ANALYST_ADDRESS: ${PG_HBA_ANALYST_ADDRESS:?set in .env}
+    secrets: [pg_owner_password]
     volumes:
       - ./postgres/entrypoint.sh:/usr/local/bin/hub-entrypoint.sh:ro
       - ./postgres/pg_hba.conf.template:/etc/postgresql/pg_hba.conf.template:ro
@@ -109,9 +113,10 @@ services:
       PG_PORT: "5432"
       PG_DATABASE: ${PG_DATABASE:?set in .env}
       PG_OWNER_USER: ${PG_OWNER_USER:?set in .env}
-      PG_OWNER_PASSWORD: ${PG_OWNER_PASSWORD:?set in .env}
-      PG_ROUTER_PASSWORD: ${PG_ROUTER_PASSWORD:?set in .env}
-      PG_ANALYST_PASSWORD: ${PG_ANALYST_PASSWORD:?set in .env}
+      PG_OWNER_PASSWORD_FILE: /run/secrets/pg_owner_password
+      PG_ROUTER_PASSWORD_FILE: /run/secrets/pg_router_password
+      PG_ANALYST_PASSWORD_FILE: /run/secrets/pg_analyst_password
+    secrets: [pg_owner_password, pg_router_password, pg_analyst_password]
     volumes:
       - pg-socket:/var/run/postgresql
     depends_on:
@@ -128,12 +133,13 @@ services:
       ROUTER_CONFIG: /etc/router/router.toml
       MQTT_HOST: mosquitto
       MQTT_PORT: "1883"
-      MQTT_ROUTER_PASSWORD: ${MQTT_ROUTER_PASSWORD:?set in .env}
+      MQTT_ROUTER_PASSWORD_FILE: /run/secrets/mqtt_router_password
       PG_HOST: timescaledb
       PG_PORT: "5432"
       PG_DATABASE: ${PG_DATABASE:?set in .env}
-      PG_ROUTER_PASSWORD: ${PG_ROUTER_PASSWORD:?set in .env}
+      PG_ROUTER_PASSWORD_FILE: /run/secrets/pg_router_password
       FIRMWARE_BASE_URL: ${FIRMWARE_BASE_URL:?set in .env}
+    secrets: [mqtt_router_password, pg_router_password]
     volumes:
       - ./router.toml:/etc/router/router.toml:ro
     # It doesn't wait for the database: it buffers until Postgres is up.
@@ -180,3 +186,15 @@ networks:
 
 volumes:
   pg-socket:
+
+# Each comes from the .env value of the same name, and is copied into the
+# container as a file (not bind-mounted, and not in its environment).
+secrets:
+  pg_owner_password:
+    environment: PG_OWNER_PASSWORD
+  pg_router_password:
+    environment: PG_ROUTER_PASSWORD
+  pg_analyst_password:
+    environment: PG_ANALYST_PASSWORD
+  mqtt_router_password:
+    environment: MQTT_ROUTER_PASSWORD
