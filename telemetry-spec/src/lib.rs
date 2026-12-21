@@ -15,7 +15,7 @@
 //! | Timestamps | [`Timestamp`] |
 //! | Availability | [`Availability`] |
 //! | Versioning | [`SPEC_VERSION`] |
-//! | Commands (router note) | [`Command`], [`OtaCommand`], [`Sha256Hex`] |
+//! | Commands (router note) | [`Command`], [`OtaCommand`], [`Sha256Hex`], [`check_ota_url`] |
 //!
 //! The crate does no I/O and has no async, and its only dependencies are
 //! `serde`, `serde_json` and `time`. That keeps a later `no_std` port cheap.
@@ -64,7 +64,9 @@ pub mod timestamp;
 pub mod topic;
 
 pub use availability::{Availability, AvailabilityError};
-pub use command::{Command, CommandError, OtaCommand, Sha256Error, Sha256Hex};
+pub use command::{
+    Command, CommandError, OtaCommand, OtaUrlError, Sha256Error, Sha256Hex, check_ota_url,
+};
 pub use id::{DeviceId, HaComponent, IdError, RESERVED_LOGINS, SensorId};
 pub use payload::{
     Decoded, EncodeError, Payload, PayloadError, PayloadMap, Rejection, RejectionReason, decode,

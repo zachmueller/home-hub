@@ -447,3 +447,15 @@ SOC. The rest is a starting point to adjust once it's in use:
 Voltages, currents, temperatures, the config registers and everything else
 are stored but not sent. The health reading names are the ESP32 note's, and
 WP5 has to use the same ones.
+
+## 30. The OTA URL check lives in `telemetry-spec` (WP5)
+
+`check_ota_url` moved from the router to `telemetry_spec::check_ota_url`,
+unchanged except that it returns an `OtaUrlError`. The router and the
+inverter firmware both call it, so they can't disagree about which URLs are
+allowed, and `sigen-core` doesn't depend on the router.
+
+**The device's base is narrower than the router's.** The router checks
+against `FIRMWARE_BASE_URL` (`…/firmware/`). The firmware is configured with
+its own folder (`…/firmware/sigen-esp32/`), so it also refuses an image meant
+for another device that the router let through.

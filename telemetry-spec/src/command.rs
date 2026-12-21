@@ -89,6 +89,58 @@ pub struct OtaCommand {
     pub version: String,
 }
 
+/// Checks that an OTA image URL points at the hub's firmware server.
+///
+/// `base` is the firmware server's address and folder, ending with `/`: the
+/// router's `FIRMWARE_BASE_URL`, or the narrower folder a device is configured
+/// with. The URL must be that prefix followed by a plain relative path to a
+/// `.bin` file: letters, digits, `.`, `_`, `-` and `/` only, with no empty,
+/// `.` or `..` segments. So nothing that could change the host or climb out of
+/// the folder gets through: no `@`, `?`, `#`, `%`, `\` or `:`.
+///
+/// The router checks before forwarding and the device checks again before
+/// downloading, so both use this one function.
+///
+/// Spec: *Commands* in the router note, and *OTA firmware server* in the hub
+/// note.
+pub fn check_ota_url(url: &str, base: &str) -> Result<(), OtaUrlError> {
+    let refuse = |why: String| Err(OtaUrlError(why));
+    if !base.ends_with('/') {
+        return refuse("the firmware base URL doesn't end with `/`".to_owned());
+    }
+    let Some(path) = url.strip_prefix(base) else {
+        return refuse("the URL isn't on the hub's firmware server".to_owned());
+    };
+    if !path.ends_with(".bin") {
+        return refuse("the URL doesn't name a .bin image".to_owned());
+    }
+    if let Some(bad) = path
+        .chars()
+        .find(|ch| !(ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '/')))
+    {
+        return refuse(format!("the URL's path has {bad:?}, which isn't allowed"));
+    }
+    if path
+        .split('/')
+        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return refuse("the URL's path has an empty, `.` or `..` segment".to_owned());
+    }
+    Ok(())
+}
+
+/// Why [`check_ota_url`] refused a URL. `Display` gives the reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtaUrlError(String);
+
+impl fmt::Display for OtaUrlError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for OtaUrlError {}
+
 /// A SHA-256 digest as 64 hexadecimal digits.
 ///
 /// Upper- and lowercase digits are both accepted, and the value is held in
@@ -222,6 +274,91 @@ mod tests {
     fn a_command_with_a_bad_sha256_is_rejected() {
         let err = Command::from_json(ota_json("abc123").as_bytes()).unwrap_err();
         assert!(err.to_string().contains("64 hexadecimal digits"), "{err}");
+    }
+
+    const BASE: &str = "http://hub.example.invalid:8080/firmware/";
+
+    #[test]
+    fn accepts_images_on_the_firmware_server() {
+        for path in [
+            "sigen-esp32/0.3.1.bin",
+            "sigen-esp32/1.0.0-rc.1.bin",
+            "a.bin",
+            "heat_pump/v2/0.1.0.bin",
+        ] {
+            let url = format!("{BASE}{path}");
+            assert_eq!(check_ota_url(&url, BASE), Ok(()), "{url}");
+        }
+    }
+
+    #[test]
+    fn rejects_other_hosts() {
+        for url in [
+            "http://evil.example.invalid/firmware/sigen-esp32/0.3.1.bin",
+            "http://hub.example.invalid:8081/firmware/sigen-esp32/0.3.1.bin",
+            "https://hub.example.invalid:8080/firmware/sigen-esp32/0.3.1.bin",
+            "http://hub.example.invalid:8080/other/sigen-esp32/0.3.1.bin",
+            // The right text, but not at the start.
+            "http://evil.example.invalid/?http://hub.example.invalid:8080/firmware/a.bin",
+            "",
+        ] {
+            let err = check_ota_url(url, BASE).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "the URL isn't on the hub's firmware server"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_paths_that_could_leave_the_firmware_folder_or_change_the_host() {
+        for path in [
+            "../secret.bin",
+            "sigen-esp32/../../etc/passwd.bin",
+            "./a.bin",
+            "sigen-esp32//0.3.1.bin",
+            "/a.bin",
+            "%2e%2e/a.bin",
+            "a.bin?x=1",
+            "a.bin#frag",
+            "x@evil.example.invalid/a.bin",
+            "a\\b.bin",
+            "a b.bin",
+            "http://evil.example.invalid/a.bin",
+            "é.bin",
+        ] {
+            let url = format!("{BASE}{path}");
+            assert!(check_ota_url(&url, BASE).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn rejects_anything_that_is_not_a_bin_image() {
+        for path in [
+            "",
+            "sigen-esp32/",
+            "sigen-esp32/0.3.1.bin.sha256",
+            "a.txt",
+            "bin",
+        ] {
+            let url = format!("{BASE}{path}");
+            assert!(check_ota_url(&url, BASE).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_base_without_a_trailing_slash_is_refused() {
+        // Otherwise `…/firmware-evil/a.bin` would pass a prefix check.
+        let base = "http://hub.example.invalid:8080/firmware";
+        assert!(check_ota_url("http://hub.example.invalid:8080/firmware/a.bin", base).is_err());
+    }
+
+    #[test]
+    fn a_device_folder_base_refuses_other_devices_images() {
+        let base = "http://hub.example.invalid:8080/firmware/sigen-esp32/";
+        assert!(check_ota_url(&format!("{base}0.3.1.bin"), base).is_ok());
+        let other = "http://hub.example.invalid:8080/firmware/heat_pump/0.1.0.bin";
+        assert!(check_ota_url(other, base).is_err());
     }
 
     #[test]

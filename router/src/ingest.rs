@@ -12,11 +12,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use telemetry_spec::{Availability, Command, DeviceId, Topic, decode};
+use telemetry_spec::{Availability, Command, DeviceId, Topic, check_ota_url, decode};
 use tracing::{debug, info, warn};
 
 use crate::buffer::{ReadingRow, TextRow};
-use crate::commands::{ForwardedCommands, check_ota_url};
+use crate::commands::ForwardedCommands;
 use crate::config::{Config, DeviceClass};
 use crate::discovery;
 use crate::ha::HaRouter;
@@ -311,7 +311,9 @@ impl Ingest {
                     // OTA is the only command in V1, so its check is the
                     // whole of the per-device limits for now.
                     let Command::Ota(ota) = &command;
-                    check_ota_url(&ota.url, &self.firmware_base_url).map(|()| command)
+                    check_ota_url(&ota.url, &self.firmware_base_url)
+                        .map(|()| command)
+                        .map_err(|error| error.to_string())
                 })
         };
 
