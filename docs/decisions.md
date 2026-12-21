@@ -883,3 +883,13 @@ history can't be both the live series and a separate one. So:
 
 `--device-id` still imports under another ID, should a separate copy ever
 be wanted. No schema change was needed.
+
+## 46. The default `time` index stays (WP6)
+
+Decision 18 left the index `create_hypertable` adds on `time` in place
+until the sizing report measured it, to be dropped in a new migration if it
+was a large share of the open chunk. It's 11.7% of an imported day's chunk
+and 10.5% of the live one (`docs/sizing.md`), so it stays and there's no
+migration. It's also what serves the time-range reads of the open chunk
+that the continuous aggregates' refresh and real-time aggregation make
+every few minutes, which the unique `(series_id, time DESC)` index can't.
