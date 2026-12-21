@@ -312,6 +312,54 @@ async fn check_policies(owner: &Client) {
         "readings_1h refresh policy"
     );
 
+    // readings_1m compresses after a week, segmented by series (migration
+    // 0006). readings_1h stays uncompressed.
+    assert_eq!(
+        count(
+            owner,
+            "SELECT count(*) FROM timescaledb_information.continuous_aggregates
+             WHERE view_name = 'readings_1m' AND compression_enabled"
+        )
+        .await,
+        1,
+        "compression should be on for readings_1m"
+    );
+    assert_eq!(
+        count(
+            owner,
+            "SELECT count(*) FROM timescaledb_information.continuous_aggregates
+             WHERE view_name = 'readings_1h' AND compression_enabled"
+        )
+        .await,
+        0,
+        "readings_1h should stay uncompressed"
+    );
+    assert_eq!(
+        count(
+            owner,
+            "SELECT count(*) FROM timescaledb_information.compression_settings s
+             JOIN timescaledb_information.continuous_aggregates a
+               ON a.materialization_hypertable_schema = s.hypertable_schema
+              AND a.materialization_hypertable_name = s.hypertable_name
+             WHERE a.view_name = 'readings_1m'
+               AND ((s.attname = 'series_id' AND s.segmentby_column_index = 1)
+                 OR (s.attname = 'bucket' AND s.orderby_column_index = 1 AND NOT s.orderby_asc))"
+        )
+        .await,
+        2,
+        "readings_1m should be segmented by series and ordered newest first"
+    );
+    assert_eq!(
+        job(
+            "policy_compression",
+            "readings_1m",
+            "config->>'compress_after' = '7 days'"
+        )
+        .await,
+        1,
+        "readings_1m should compress after 7 days"
+    );
+
     // Raw data is kept forever: the only retention policy is the dead-letter
     // table's.
     assert_eq!(

@@ -915,3 +915,26 @@ Zach answered four questions raised at the end of WP6:
 
 The store note's Migration section now matches decision 45, and its Sizing
 section has WP6's measured figures beside the estimates.
+
+## 48. `readings_1m` is compressed after 7 days (migration 0006)
+
+Zach approved it on 2026-12-21, after the measurements in `docs/sizing.md`.
+Migration 0006 turns on compression for `readings_1m`, segmented by
+`series_id` and ordered newest first like the raw table, and adds a policy
+that compresses its chunks once they're more than 7 days old.
+
+- **Why:** uncompressed it was about 9.8MB a day, the largest table, more
+  than the compressed raw data it summarises. Compressed it's about 0.4MB a
+  day (23 to 1). In the dev database, with the whole old archive, it went
+  from 1,075MB to 133MB.
+- **Why 7 days:** well clear of the refresh policy's 3-day window, so the
+  routine refresh never writes into a compressed chunk. The aggregate's
+  chunks are 10 days long, so the newest two or three stay uncompressed.
+  TimescaleDB would accept a shorter age, so the choice is ours, not a
+  limit.
+- **The history import still works**: refreshing an imported day into a
+  compressed chunk was checked in dev (a whole day took 15.5s, against about
+  14s before) and by `make test-import`.
+- **`readings_1h` stays uncompressed**: about 20MB for the whole archive.
+- `make test-db` checks the settings and the policy, and the deploy
+  rehearsal expects six migrations.

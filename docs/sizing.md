@@ -150,17 +150,19 @@ was imported, one UTC day at a time, in about 14 seconds a day:
   times the compressed `sensor_readings`. The store note says to compress
   the aggregates "if their size starts to matter". At about 3.6GB a year
   for the inverter alone it still fits the disk for decades, but it's the
-  largest table. It was measured compressed in dev (below), and there's no
-  migration yet.
+  largest table. Migration 0006 now compresses it after 7 days (below, and
+  decision 48).
 - `make test-golden` checked every one of the 5.95 million records against
   `decode.py`, and all agree.
 
-### Compressing `readings_1m`, tried in dev
+### Compressing `readings_1m`
 
-Compression was turned on for `readings_1m` in the dev database, its 13
-chunks older than 2026-12-13 (10 days each, about 125 days of history)
-compressed, measured, and then decompressed and turned off again, so dev
-still matches the migrations.
+Compression was first tried by hand in the dev database: its 13 chunks
+older than 2026-12-13 (10 days each, about 125 days of history) were
+compressed, measured, and then decompressed again. Migration 0006 then made
+it permanent, with the raw table's settings and a 7-day policy (decision
+48). Its first run in dev took 2.2s and brought `readings_1m` from 1,075MB
+to 133MB, with the newest 10-day chunk left uncompressed.
 
 | Settings | Before | After | Ratio |
 |---|---|---|---|
@@ -176,9 +178,9 @@ still matches the migrations.
   and its refresh wrote the right counts into the compressed chunk.
   `make test-import` passes against it too.
 - **A policy is accepted at any age**, even 2 days, inside the refresh
-  policy's 3-day window, so the migration has to choose the age itself.
-  The aggregate's chunks are 10 days long, and a chunk is only compressed
-  once all of it is older than the policy's age.
+  policy's 3-day window, so the migration chose 7 days itself. The
+  aggregate's chunks are 10 days long, and a chunk is only compressed once
+  all of it is older than the policy's age.
 
 ### Working with the compressed archive
 
@@ -228,7 +230,6 @@ the per-tier figures were taken.
 
 - Everything again on the Pi, after the cutover (WP8), including the real
   1Hz data's compression.
-- Whether to compress `readings_1m`: measured above, decision still open.
 
 
 ## The Pi's stack, idle (WP4, 2026-12-21)

@@ -108,7 +108,7 @@ checks() {
         compose exec -T timescaledb sh -c \
             "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c \"$1\""
     }
-    check "the migrations are applied" 5 "$(owner_sql 'select count(*) from schema_migrations')"
+    check "the migrations are applied" 6 "$(owner_sql 'select count(*) from schema_migrations')"
     check "TimescaleDB's usage reporting is off" off "$(owner_sql 'show timescaledb.telemetry_level')"
     if scripts/check-postgres-tuning --env-file .env.dev >/dev/null 2>&1; then tuned=yes; else tuned=no; fi
     check "the tuning targets are in force" yes "$tuned"
