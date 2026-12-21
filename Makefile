@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
+.PHONY: history-import test-import bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -43,9 +43,16 @@ export-mapping: ## Write the inverter's rename table to devices/sigen-core/field
 
 # Date prefixes in the archive's file names (Pi local time), or `manifests`.
 DAYS ?=
+IMPORT_ARGS ?=
 
 archive-sync: .env ## Copy days of the old S3 archive to ../data/sigen-archive (DAYS="20261018 202611")
 	tools/sigen-archive/sync.sh $(DAYS)
+
+history-import: .env ## Import the archive into the dev database (IMPORT_ARGS="--before UTC --from DAY --to DAY")
+	$(WITH_ENV) $(CARGO) run --quiet --release -p history-import -- $(IMPORT_ARGS)
+
+test-import: dev-up ## Import a fixture into the dev database and check it (needs Docker)
+	$(WITH_ENV) $(CARGO) test -p history-import --test dev_database -- --ignored
 
 golden-fixtures: ## Cut the golden test fixtures again, and decode them with the old decode.py
 	tools/sigen-archive/decode-py.sh fixtures

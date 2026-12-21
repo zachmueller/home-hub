@@ -7,6 +7,7 @@ members = [
     "telemetry-spec",
     "tools/acl-gen",
     "tools/fake-modbus",
+    "tools/history-import",
     "tools/sigen-archive",
     "tools/sigen-sim",
     "tools/migrate",

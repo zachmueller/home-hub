@@ -806,3 +806,41 @@ Assistant with the Pi's alerts. It's `#[ignore]`d, and takes
   bench, because the first sweep (120s into the stall) found nothing and
   the note allows one sweep every 10 minutes. On the real device an outage
   that starts with the address change is adopted about 2 minutes in.
+
+## 43. The history import (WP6)
+
+`tools/history-import` reads the archive with `sigen-archive`, decides what
+to store with the firmware's own rules, and writes through the router's
+library.
+
+- **The tier rules are the firmware's.** Every record goes through
+  `sigen_core::publish::Publisher` at 0.5Hz (decision 34), so state, alarm
+  and config fields are thinned to changes plus heartbeats, slow fields come
+  out once a minute and static ones on change, as the firmware would publish
+  them. **Fast and medium fields keep every archived value**, as the build
+  plan says, so the medium fields are 0.5Hz samples rather than the
+  firmware's 10s means. `--medium 10s` stores the 10s values instead. Over a
+  day that's about 390,000 medium rows against about 78,000.
+- **The identity comes from the manifest.** The archive never held the
+  identity block, so the manifest's strings are put into the first record
+  with data, and again when they change, as a reconnect would. A manifest
+  with an identity `error` adds none. Nothing the firmware reports about
+  itself (health, `firmware_version`, `modbus_host` and so on) is imported:
+  the old logger had none of it.
+- **Rows go through the router's path**: `router::db::Db` as the `router`
+  role, its staging tables, binary `COPY` and `ON CONFLICT DO NOTHING`, so a
+  day can be imported again and only counts duplicates. New series are
+  registered with `source = 'legacy'`, with the unit, device class and
+  labels the router would give them (from `deploy/router.toml`, and the
+  rename table's labels for enums it doesn't route).
+- **Days are UTC days**, the chunks' boundaries, though the archive's file
+  names are in the Pi's local time: records are picked by their time. The
+  owner decompresses the day's chunk first if the compression policy has
+  compressed it, and refreshes `readings_1m` and `readings_1h` over the day
+  afterwards, since their policies only look back 3 and 7 days.
+- **`--before` is required**, and nothing at or after it is imported. It
+  refuses a `PG_HOST` that isn't this machine: WP6 imports into the dev
+  database only.
+- **Which series the rows join** is open question 9. It writes into
+  `sigen_inverter`'s series by default (answer A), and `--device-id` gives
+  answer B.

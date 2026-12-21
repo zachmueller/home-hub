@@ -1,0 +1,23 @@
+[package]
+name = "history-import"
+version = "0.1.0"
+description = "Imports the old Sigenergy logger's archive into the dev TimescaleDB, as legacy rows, through the router's staging path"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+router = { path = "../../router" }
+serde_json = "1"
+sigen-archive = { path = "../sigen-archive" }
+sigen-core = { path = "../../devices/sigen-core" }
+telemetry-spec = { path = "../../telemetry-spec" }
+tokio = { version = "1", features = ["macros", "rt"] }
+tokio-postgres = "0.7"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
