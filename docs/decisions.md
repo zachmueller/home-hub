@@ -1225,3 +1225,35 @@ Zach answered open questions 14, 15, 16, 18 and 19:
   and kept nowhere else: replacing one means issuing a new one. Client
   certificates last until the CA expires (20 years). A revoked certificate
   goes on a CRL that Mosquitto reads, made with a 20-year `nextUpdate`.
+
+## 59. `make-certs`: the hub's CA (security step 2)
+
+`deploy/scripts/make-certs` is the only thing that makes keys and
+certificates, for the Pi, the dev stack and the tests alike.
+
+- **ECDSA P-256 keys (PKCS#8) and SHA-256 signatures** throughout.
+  Everything that uses them takes them: Mosquitto and Postgres (OpenSSL),
+  rustls, Python's `ssl` in Home Assistant, and mbedTLS on the ESP32.
+- **The CA folder is `openssl ca`'s database** (`index.txt`, `issued/`), so
+  every certificate issued is on record, which `revoke` needs. It holds
+  nothing secret once `ca.key` is deleted, but it belongs outside the repo
+  (the README suggests a folder in the home directory), and `.gitignore`
+  gains `*.key`, `*.crt`, `*.csr`, `*.srl`, `certs/` and `tls/` in case.
+- **The CA key comes from the `tls-ca` document in the vault** (`op document
+  get`), into a 0600 file in a private temporary folder that's deleted on
+  exit. A folder that has its own `ca.key` (a dev or test CA) uses that
+  instead. Either way the key is checked against `ca.pem` before use.
+- **Serial numbers are random** (128 bits), not openssl's counter, so two
+  copies of a CA folder can never issue the same serial.
+- **Client certificates end when the CA does**, and the common name is the
+  MQTT login. It must be in `acl-gen --logins` for the router config, so
+  nothing can be issued for a login the ACL doesn't know, and the reserved
+  service names only go to the services.
+- **`make-certs hub`** makes everything the Pi needs in one folder: the
+  server certificates for Mosquitto (the hub's address, `mosquitto`,
+  `127.0.0.1`) and Postgres (the hub's address, `timescaledb`, `127.0.0.1`),
+  the router's and Home Assistant's client certificates, and copies of
+  `ca.pem` and `crl.pem`.
+- **It needs OpenSSL 3 or later**, and refuses macOS's LibreSSL, whose `ca`
+  and date options differ. Its tests run in `make check`, so `make check`
+  needs `openssl` 3 on the `PATH` too (Homebrew's is). Still no Docker.

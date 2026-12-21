@@ -1,0 +1,280 @@
+#!/bin/sh
+# The hub's private certificate authority, and the certificates it issues.
+# Every MQTT client logs in with a client certificate, Mosquitto and Postgres
+# prove who they are with server certificates, and every client trusts only
+# this CA. See docs/security.md.
+#
+#   make-certs ca     <ca dir>                          # a new CA
+#   make-certs hub    <ca dir> <out dir> <router.toml> --ip <hub address> [--ip …]
+#   make-certs server <ca dir> <out dir> <name> [--ip <address>]… [--dns <name>]…
+#   make-certs client <ca dir> <out dir> <login> <router.toml>
+#   make-certs revoke <ca dir> <certificate>
+#   make-certs crl    <ca dir>
+#   make-certs show   <certificate>
+#
+# - `ca` writes ca.pem (20 years), an empty crl.pem, and ca.key. Store the
+#   key in 1Password as it says, then delete it: from then on the other
+#   commands read it from the vault, into a private temporary file that's
+#   deleted afterwards. A dev or test CA just keeps its ca.key in the folder,
+#   and the commands use that instead.
+# - `hub` makes everything the Pi needs, in <out dir>: ca.pem, crl.pem,
+#   mosquitto.pem/.key and postgres.pem/.key (server certificates for
+#   <hub address>, the Compose names and 127.0.0.1), and router.pem/.key and
+#   homeassistant.pem/.key (client certificates).
+# - `server` certificates last 5 years. `client` certificates last as long as
+#   the CA, and their common name is the MQTT login, which must be one of
+#   the logins in router.toml (the services and the devices).
+# - `revoke` adds a certificate to the CRL, and writes crl.pem again. Copy it
+#   to the Pi and restart Mosquitto for it to take effect.
+#
+# The CA folder also keeps openssl's record of every certificate issued
+# (index.txt, issued/), which `revoke` needs. Nothing in it but ca.key is
+# secret, and ca.key shouldn't stay there for a real CA.
+#
+# Needs OpenSSL 3 or later (not macOS's LibreSSL): set OPENSSL to choose one.
+# OP, VAULT and ACL_GEN override the 1Password CLI, the vault and acl-gen
+# (the tests use stubs).
+set -eu
+
+openssl=${OPENSSL:-openssl}
+op=${OP:-op}
+vault=${VAULT:-Smart Home Hub}
+ca_item=tls-ca
+
+# Lifetimes, in days.
+ca_days=7305     # 20 years
+server_days=1826 # 5 years
+crl_days=7300    # 20 years: OpenSSL refuses every client once a CRL is out of date
+
+die() { echo "make-certs: $*" >&2; exit 1; }
+usage() { echo "usage:" >&2; grep '^#   make-certs ' "$0" | sed 's/^#  //' >&2; exit 2; }
+
+case "$("$openssl" version 2>/dev/null)" in
+    "OpenSSL "[3-9]*) ;;
+    *) die "needs OpenSSL 3 or later as \`$openssl\` (set OPENSSL), not: $("$openssl" version 2>&1 || true)" ;;
+esac
+
+umask 077
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+# --- The CA -----------------------------------------------------------------
+
+ca_config() {
+    # ca_config <ca dir>: openssl's settings for `openssl ca`, written fresh
+    # each time so the folder can move.
+    cat > "$scratch/ca.cnf" <<EOF
+[ ca ]
+default_ca = hub_ca
+
+[ hub_ca ]
+dir = $(cd "$1" && pwd)
+database = \$dir/index.txt
+new_certs_dir = \$dir/issued
+serial = \$dir/serial
+crlnumber = \$dir/crlnumber
+certificate = \$dir/ca.pem
+default_md = sha256
+policy = policy_cn
+unique_subject = no
+copy_extensions = none
+email_in_dn = no
+default_crl_days = $crl_days
+
+[ policy_cn ]
+commonName = supplied
+EOF
+}
+
+check_ca_dir() {
+    [ -f "$1/ca.pem" ] && [ -f "$1/index.txt" ] || die "$1 isn't a CA folder (make one with \`make-certs ca\`)"
+}
+
+# Puts the CA's key in $scratch/ca.key: the folder's own, if it has one (a
+# dev or test CA), or else the vault's.
+fetch_ca_key() {
+    [ -f "$scratch/ca.key" ] && return
+    if [ -f "$1/ca.key" ]; then
+        cp "$1/ca.key" "$scratch/ca.key"
+    elif ! "$op" document get "$ca_item" --vault "$vault" > "$scratch/ca.key"; then
+        die "couldn't read the CA key from 1Password (the \`$ca_item\` document in \`$vault\`)"
+    fi
+    # The key must belong to this CA.
+    want=$("$openssl" x509 -in "$1/ca.pem" -noout -pubkey)
+    got=$("$openssl" pkey -in "$scratch/ca.key" -pubout 2>/dev/null) || die "the CA key isn't a key"
+    [ "$want" = "$got" ] || die "the CA key doesn't match $1/ca.pem"
+}
+
+new_ca() {
+    dir=$1
+    [ -e "$dir/ca.pem" ] && die "$dir already has a CA. Delete it first if you really mean to replace it"
+    mkdir -p "$dir/issued"
+    "$openssl" genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$dir/ca.key" 2>/dev/null
+    "$openssl" req -x509 -new -key "$dir/ca.key" -subj "/CN=home-hub CA" -days "$ca_days" -sha256 \
+        -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -addext "subjectKeyIdentifier=hash" \
+        -out "$dir/ca.pem"
+    : > "$dir/index.txt"
+    echo "unique_subject = no" > "$dir/index.txt.attr"
+    echo 1000 > "$dir/crlnumber"
+    chmod 0644 "$dir/ca.pem"
+    fetch_ca_key "$dir"
+    write_crl "$dir"
+    cat >&2 <<EOF
+make-certs: a new CA is in $dir, valid until $(expiry "$dir/ca.pem").
+For a real CA, store the key in 1Password, then delete the local copy:
+
+  op document create "$dir/ca.key" --title $ca_item --vault "$vault"
+  rm "$dir/ca.key"
+EOF
+}
+
+write_crl() {
+    ca_config "$1"
+    "$openssl" ca -batch -config "$scratch/ca.cnf" -keyfile "$scratch/ca.key" \
+        -gencrl -crldays "$crl_days" -out "$1/crl.pem" 2>/dev/null
+    chmod 0644 "$1/crl.pem"
+    rm -f "$1/crlnumber.old"
+}
+
+# --- Issuing ----------------------------------------------------------------
+
+# issue <ca dir> <out dir> <name> <extensions file> <-days N | -enddate T>
+issue() {
+    ca_dir=$1 out=$2 name=$3 ext=$4
+    shift 4
+    mkdir -p "$out"
+    fetch_ca_key "$ca_dir"
+    ca_config "$ca_dir"
+    "$openssl" genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$scratch/$name.key" 2>/dev/null
+    "$openssl" req -new -key "$scratch/$name.key" -subj "/CN=$name" -out "$scratch/$name.csr"
+    # A random serial: openssl's counter would repeat if two CA folders were
+    # ever started from the same copy.
+    "$openssl" rand -hex 16 | tr 'a-f' 'A-F' > "$ca_dir/serial"
+    "$openssl" ca -batch -notext -config "$scratch/ca.cnf" -keyfile "$scratch/ca.key" \
+        -in "$scratch/$name.csr" -out "$scratch/$name.pem" -extfile "$ext" "$@" 2>"$scratch/ca.log" ||
+        { cat "$scratch/ca.log" >&2; die "openssl couldn't issue $name's certificate"; }
+    rm -f "$ca_dir/serial.old" "$ca_dir/index.txt.old" "$ca_dir/index.txt.attr.old"
+    chmod 0644 "$scratch/$name.pem"
+    mv "$scratch/$name.key" "$out/$name.key"
+    mv "$scratch/$name.pem" "$out/$name.pem"
+    echo "make-certs: wrote $out/$name.pem and $name.key, valid until $(expiry "$out/$name.pem")" >&2
+}
+
+server() {
+    ca_dir=$1 out=$2 name=$3
+    shift 3
+    check_ca_dir "$ca_dir"
+    case "$name" in *[!a-z0-9_-]*|"") die "a server name is lowercase letters, digits, _ and -" ;; esac
+    san=""
+    while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || usage
+        case "$1" in
+            --ip)
+                printf '%s' "$2" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || die "'$2' isn't an IPv4 address"
+                san="$san${san:+,}IP:$2" ;;
+            --dns)
+                printf '%s' "$2" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' || die "'$2' isn't a host name"
+                san="$san${san:+,}DNS:$2" ;;
+            *) usage ;;
+        esac
+        shift 2
+    done
+    [ -n "$san" ] || die "a server certificate needs at least one --ip or --dns"
+    cat > "$scratch/ext" <<EOF
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = $san
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+EOF
+    issue "$ca_dir" "$out" "$name" "$scratch/ext" -days "$server_days"
+}
+
+logins() {
+    if [ -n "${ACL_GEN:-}" ]; then
+        $ACL_GEN --logins "$1"
+    else
+        cargo run --quiet -p acl-gen -- --logins "$1"
+    fi
+}
+
+client() {
+    ca_dir=$1 out=$2 login=$3 config=$4
+    check_ca_dir "$ca_dir"
+    known=$(logins "$config") || die "couldn't read the logins from $config"
+    printf '%s\n' $known | grep -qx -- "$login" ||
+        die "'$login' isn't a login in $config (the services, and every [[device]])"
+    cat > "$scratch/ext" <<EOF
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = clientAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+EOF
+    # Until the CA itself expires.
+    until=$("$openssl" x509 -in "$ca_dir/ca.pem" -noout -enddate -dateopt iso_8601 |
+        sed 's/^notAfter=//; s/[-: ]//g')
+    issue "$ca_dir" "$out" "$login" "$scratch/ext" -enddate "$until"
+}
+
+hub() {
+    ca_dir=$1 out=$2 config=$3
+    shift 3
+    check_ca_dir "$ca_dir"
+    ips=""
+    while [ $# -gt 0 ]; do
+        [ "$1" = --ip ] && [ $# -ge 2 ] || usage
+        ips="$ips --ip $2"
+        shift 2
+    done
+    [ -n "$ips" ] || die "\`hub\` needs the hub's address: --ip <address>"
+    # shellcheck disable=SC2086 # $ips is a list of options
+    server "$ca_dir" "$out" mosquitto $ips --dns mosquitto --ip 127.0.0.1
+    # shellcheck disable=SC2086
+    server "$ca_dir" "$out" postgres $ips --dns timescaledb --ip 127.0.0.1
+    client "$ca_dir" "$out" router "$config"
+    client "$ca_dir" "$out" homeassistant "$config"
+    cp "$ca_dir/ca.pem" "$ca_dir/crl.pem" "$out/"
+    chmod 0644 "$out/ca.pem" "$out/crl.pem"
+}
+
+revoke() {
+    ca_dir=$1 cert=$2
+    check_ca_dir "$ca_dir"
+    [ -f "$cert" ] || die "no certificate at $cert"
+    fetch_ca_key "$ca_dir"
+    ca_config "$ca_dir"
+    "$openssl" ca -batch -config "$scratch/ca.cnf" -keyfile "$scratch/ca.key" -revoke "$cert" 2>"$scratch/ca.log" ||
+        { cat "$scratch/ca.log" >&2; die "openssl couldn't revoke $cert"; }
+    rm -f "$ca_dir/index.txt.old" "$ca_dir/index.txt.attr.old"
+    write_crl "$ca_dir"
+    echo "make-certs: revoked $(subject "$cert") (serial $("$openssl" x509 -in "$cert" -noout -serial | sed 's/^serial=//')). Copy $ca_dir/crl.pem to the Pi and restart Mosquitto" >&2
+}
+
+# --- Looking ----------------------------------------------------------------
+
+expiry() { "$openssl" x509 -in "$1" -noout -enddate -dateopt iso_8601 | sed 's/^notAfter=//'; }
+subject() { "$openssl" x509 -in "$1" -noout -subject -nameopt multiline | sed -n 's/^ *commonName *= *//p'; }
+
+show() {
+    [ -f "$1" ] || die "no certificate at $1"
+    "$openssl" x509 -in "$1" -noout -subject -issuer -serial -startdate -enddate -ext subjectAltName,extendedKeyUsage 2>/dev/null ||
+        "$openssl" x509 -in "$1" -noout -subject -issuer -serial -startdate -enddate
+}
+
+[ $# -ge 1 ] || usage
+command=$1
+shift
+case "$command" in
+    ca) [ $# -eq 1 ] || usage; new_ca "$1" ;;
+    hub) [ $# -ge 3 ] || usage; hub "$@" ;;
+    server) [ $# -ge 3 ] || usage; server "$@" ;;
+    client) [ $# -eq 4 ] || usage; client "$@" ;;
+    revoke) [ $# -eq 2 ] || usage; revoke "$@" ;;
+    crl) [ $# -eq 1 ] || usage; check_ca_dir "$1"; fetch_ca_key "$1"; write_crl "$1" ;;
+    show) [ $# -eq 1 ] || usage; show "$1" ;;
+    *) usage ;;
+esac

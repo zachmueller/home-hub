@@ -8,6 +8,12 @@ target/
 password_file
 .dev-secrets
 *.pem
+*.key
+*.crt
+*.csr
+*.srl
+certs/
+tls/
 live-cert/
 
 # Firmware images, and what the ESP-IDF build downloads and generates
