@@ -305,6 +305,20 @@ fn a_topic_outside_the_table_is_dead_lettered_without_a_device() {
     }
 }
 
+#[test]
+fn nul_characters_are_replaced_before_text_is_stored() {
+    // Postgres refuses them in TEXT columns, and one would fail the batch.
+    let mut f = fixture();
+    f.handle(
+        "telemetry/sigen_inverter/state",
+        &format!(r#"{{"v":1,"ts":"{TS}","readings":{{}},"states":{{"model":"a\u0000b"}}}}"#),
+    );
+    assert_eq!(f.buffered().1[0].2, "a\u{fffd}b");
+
+    f.handle("cmd/hp_living_room/set_mode", "he\0at");
+    assert_eq!(f.ops().commands[0].payload, "he\u{fffd}at");
+}
+
 // --- Availability ------------------------------------------------------------
 
 #[test]

@@ -207,7 +207,7 @@ impl Ingest {
                     Ok(series) => buffer.push_text(TextRow {
                         time_ms: ts_ms,
                         series,
-                        value,
+                        value: storable_text(&value),
                     }),
                     Err(mismatch) => {
                         reason.get_or_insert("kind_mismatch");
@@ -421,8 +421,8 @@ impl Ingest {
         let row = CommandRow {
             time_ms: now_ms,
             device_id: device_id.to_string(),
-            topic: topic.to_owned(),
-            payload: String::from_utf8_lossy(payload).into_owned(),
+            topic: storable_text(topic),
+            payload: storable_text(&String::from_utf8_lossy(payload)),
             class,
             outcome,
             reason,
@@ -460,9 +460,9 @@ impl Ingest {
         let row = RejectedRow {
             time_ms: now_ms,
             device_id: device_id.map(ToString::to_string),
-            topic: topic.to_owned(),
+            topic: storable_text(topic),
             reason: reason.to_owned(),
-            detail,
+            detail: detail.as_deref().map(storable_text),
             payload: payload.to_vec(),
         };
         if !lock(&self.shared.ops).push_rejected(row) {
@@ -472,6 +472,12 @@ impl Ingest {
             );
         }
     }
+}
+
+/// Postgres can't store a NUL character in a TEXT column, and one bad string
+/// would fail the whole batch it's in. Replace any with U+FFFD.
+fn storable_text(text: &str) -> String {
+    text.replace('\0', "\u{fffd}")
 }
 
 fn ha_state(device_id: DeviceId, json: String) -> Outgoing {

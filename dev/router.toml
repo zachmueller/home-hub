@@ -1,0 +1,45 @@
+# The router's config for the local dev stack. The Pi's real config is
+# deploy/router.toml (WP4).
+
+[[device]]
+id = "sigen_inverter"
+class = "guarded"
+
+[[device]]
+id = "test_device"
+class = "direct"
+
+[[route]]
+device = "sigen_inverter"
+sensors = ["pv_power_w", "grid_power_w"]
+throttle = "10s"
+mode = "mean"
+
+[route.discovery]
+pv_power_w = { name = "PV power", device_class = "power", unit = "W", state_class = "measurement" }
+grid_power_w = { name = "Grid power", device_class = "power", unit = "W", state_class = "measurement" }
+
+[[route]]
+device = "sigen_inverter"
+sensors = ["battery_soc_pct"]
+throttle = "60s"
+mode = "last"
+
+[route.discovery]
+battery_soc_pct = { name = "Battery", device_class = "battery", unit = "%", state_class = "measurement" }
+
+[[route]]
+device = "sigen_inverter"
+sensors = ["run_state", "grid_sensor_connected"]
+throttle = "5m"
+mode = "change"
+
+[route.discovery]
+run_state = { name = "Run state", value_labels = { "0" = "standby", "1" = "running", "2" = "fault" } }
+grid_sensor_connected = { name = "Grid sensor", component = "binary_sensor", device_class = "connectivity" }
+
+# The router's own health, for Home Assistant's alerts.
+[[route]]
+device = "hub"
+sensors = ["db_open_chunk_bytes", "db_total_bytes", "db_rows_per_day", "buffer_rows_dropped", "messages_rejected"]
+throttle = "0s"

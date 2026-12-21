@@ -173,6 +173,13 @@ impl Buffer {
         self.in_flight_bytes -= batch.bytes;
     }
 
+    /// The batch can never be written: forget it, and count `rows` of it as
+    /// dropped.
+    pub fn batch_abandoned(&mut self, batch: Batch, rows: u64) {
+        self.in_flight_bytes -= batch.bytes;
+        self.dropped += rows;
+    }
+
     /// The write failed: put the batch back at the front, to be tried again.
     pub fn return_batch(&mut self, batch: Batch) {
         self.in_flight_bytes -= batch.bytes;

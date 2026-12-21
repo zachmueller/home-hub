@@ -96,6 +96,12 @@ impl SeriesEntry {
         self.id.store(id, Ordering::Relaxed);
     }
 
+    /// Forgets the ID, so the pair is registered again at the next flush.
+    /// For when the database no longer has the row the ID pointed at.
+    pub fn forget_series_id(&self) {
+        self.id.store(UNRESOLVED, Ordering::Relaxed);
+    }
+
     fn mark_mismatch(&self) {
         self.id.store(MISMATCH, Ordering::Relaxed);
     }
