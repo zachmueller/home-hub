@@ -19,7 +19,7 @@
 //!   boot. The bootloader only reverts an image on the next reset, so an
 //!   image that runs but never gets healthy (one that can't reach the
 //!   broker, say) would otherwise stay, with no way to send it another
-//!   update. See open question 10 in `docs/open-questions.md`.
+//!   update. Decision 56 in `docs/decisions.md` has the trade-off.
 //!
 //! Note: *Firmware* ("Rollback").
 

@@ -958,9 +958,9 @@ running image is pending verify.
   the middle doesn't count towards it. Any unhealthy check starts the 5
   minutes again. 10s is the freshness limit because degraded mode starts
   5s after the last data, and at 0.5Hz a message goes out every 2s.
-- **Roll back after 30 minutes without becoming valid.** This is open
-  question 10's suggested default. The note leaves it out, and without it an
-  image that runs but can't reach the broker would never be reverted.
+- **Roll back after 30 minutes without becoming valid** (decision 56). The
+  note leaves it out, and without it an image that runs but can't reach the
+  broker would never be reverted.
 - Once valid, it stays valid: the check isn't run again on that boot.
 
 ## 50. The firmware crate, and the flash layout (WP7)
@@ -1157,3 +1157,18 @@ running image is pending verify.
   ESP-IDF's sync status resets once it's been read.
 - **A Modbus host given as an IP address never waits on DNS.** A name is
   allowed, but its lookup isn't bounded by the socket timeout.
+
+## 56. A new image that never proves itself rolls back after 30 minutes (answers open question 10)
+
+Zach agreed the suggested default on 2026-12-22. ESP-IDF only reverts a
+pending image on a reset, so one that runs but never gets healthy (a wrong
+broker password, say) would otherwise stay, and couldn't be sent another
+update over MQTT. So if the running image isn't valid 30 minutes after it
+boots, it marks itself invalid and reboots into the previous image
+(`esp_ota_mark_app_invalid_rollback_and_reboot`).
+
+- **The cost** is a spurious rollback if the hub is down for more than 30
+  minutes straight after an update, which also loses what the ring buffer
+  held. The previous image then runs, and the update can be sent again.
+- A healthy streak already under way at the deadline is allowed to finish.
+- The 30 minutes is `sigen_core::validate::Rule::give_up_after_ms`.
