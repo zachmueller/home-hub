@@ -77,6 +77,16 @@ services:
       - max_connections=20
       - -c
       - hba_file=/etc/postgresql/pg_hba.conf
+      # TLS, which pg_hba.conf requires of `analyst`, the one role that
+      # connects over the LAN. The certificate names the hub's address.
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/postgresql/tls/postgres.pem
+      - -c
+      - ssl_key_file=/etc/postgresql/tls/postgres.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
       # Nothing on the hub phones home.
       - -c
       - timescaledb.telemetry_level=off
@@ -91,6 +101,9 @@ services:
     volumes:
       - ./postgres/entrypoint.sh:/usr/local/bin/hub-entrypoint.sh:ro
       - ./postgres/pg_hba.conf.template:/etc/postgresql/pg_hba.conf.template:ro
+      # Its server certificate and key, owned by Postgres's user
+      # (scripts/prepare-data-dir).
+      - ${HUB_DATA_DIR:?set in .env}/tls/postgres:/etc/postgresql/tls:ro
       - ${HUB_DATA_DIR:?set in .env}/postgres:/var/lib/postgresql/data
       # Shared with the migrate tool, which connects over the socket.
       - pg-socket:/var/run/postgresql

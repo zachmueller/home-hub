@@ -1328,3 +1328,21 @@ certificates, for the Pi, the dev stack and the tests alike.
   folder read-only, and ships the `cryptography` package). The automation
   fires below 60 days. In the dev stack there's no data folder, so the
   sensor is unavailable and never fires.
+
+## 62. TLS on Postgres's LAN listener (security step 6, answer 17)
+
+- **`ssl=on` with the hub's server certificate** (`postgres.pem`, from
+  `make-certs hub`: the hub's address, `timescaledb` and `127.0.0.1`), TLS
+  1.2 at least. The key is mounted from `tls/postgres/`, owned by
+  Postgres's user (uid 70) and 0600, which is what Postgres requires.
+- **`analyst` connects with `hostssl` only.** It's the one role whose
+  connection crosses the LAN, so a connection without TLS matches no line
+  and is refused. The router keeps `host` on the Compose network: its
+  connection never leaves the Pi, and its password is never sent (SCRAM).
+  `local` and the health check's loopback line are unchanged.
+- **No client certificates for Postgres.** `analyst` still logs in with its
+  password (SCRAM, inside TLS). Answer 18's certificates are for MQTT.
+- **Clients check the server**: Grafana on the Mac and `psql` use
+  `verify-full` against `ca.pem`. The rehearsal checks that `analyst`
+  connects that way, gets TLS (`pg_stat_ssl`), and is refused without it.
+- **The dev stack's Postgres has no TLS.** It's only on loopback.

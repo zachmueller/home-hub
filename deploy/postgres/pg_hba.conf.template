@@ -3,7 +3,8 @@
 #
 # See the store design note, "Access": only the router's container network
 # and the Mac may connect over TCP, each as one role, and both with a
-# password. Anything that matches no line is rejected.
+# password. The Mac's connection crosses the LAN, so it must use TLS
+# (hostssl). Anything that matches no line is rejected.
 #
 # TYPE  DATABASE     USER      ADDRESS             METHOD
 
@@ -19,5 +20,5 @@ host    all          all       127.0.0.1/32        scram-sha-256
 # The router, from the Compose network.
 host    @DATABASE@   router    @ROUTER_NETWORK@    scram-sha-256
 
-# Grafana and analysis on the Mac, read-only.
-host    @DATABASE@   analyst   @ANALYST_ADDRESS@   scram-sha-256
+# Grafana and analysis on the Mac, read-only, over TLS only.
+hostssl @DATABASE@   analyst   @ANALYST_ADDRESS@   scram-sha-256

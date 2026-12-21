@@ -107,10 +107,17 @@ checks() {
 
     echo "Postgres"
     psql_from() {
-        # psql_from <docker network> <host> <port> <user> <password>
+        # psql_from <docker network> <host> <port> <user> <password> [sslmode]
+        # Prints the user, and " tls" if the connection is encrypted. The
+        # default sslmode is disable. verify-full checks the server's
+        # certificate against the hub's CA and the host name, as Grafana on
+        # the Mac does.
         docker run --rm --network "$1" -e PGPASSWORD="$5" -e PGCONNECT_TIMEOUT=5 \
-            timescale/timescaledb:2.32.3-pg16 \
-            psql -h "$2" -p "$3" -U "$4" -d "$PG_DATABASE" -At -c 'select current_user' 2>&1 | tail -1
+            -e PGSSLMODE="${6:-disable}" -e PGSSLROOTCERT=/tmp/ca.pem -e CA="$(cat "$work/tls/ca.pem")" \
+            -e Q="select current_user || case when ssl then ' tls' else '' end from pg_stat_ssl where pid = pg_backend_pid()" \
+            --entrypoint sh timescale/timescaledb:2.32.3-pg16 -c \
+            'printf "%s\n" "$CA" > /tmp/ca.pem && exec psql -h "$1" -p "$2" -U "$3" -d "$4" -At -c "$Q"' \
+            sh "$2" "$3" "$4" "$PG_DATABASE" 2>&1 | tail -1
     }
     rejected() { case "$1" in *"no pg_hba.conf entry"*) echo rejected ;; *) echo "$1" ;; esac; }
     check "router connects from the Compose network" router \
@@ -119,9 +126,13 @@ checks() {
         "$(rejected "$(psql_from home-hub_hub timescaledb 5432 "$PG_OWNER_USER" "$PG_OWNER_PASSWORD")")"
     check "analyst can't connect from the Compose network" rejected \
         "$(rejected "$(psql_from home-hub_hub timescaledb 5432 analyst "$PG_ANALYST_PASSWORD")")"
-    check "analyst connects from its allowed address" analyst \
-        "$(psql_from host 127.0.0.1 "$PG_PORT" analyst "$PG_ANALYST_PASSWORD")"
-    case "$(psql_from host 127.0.0.1 "$PG_PORT" analyst wrong)" in
+    check "analyst connects from its allowed address, over verified TLS" "analyst tls" \
+        "$(psql_from host 127.0.0.1 "$PG_PORT" analyst "$PG_ANALYST_PASSWORD" verify-full)"
+    case "$(psql_from host 127.0.0.1 "$PG_PORT" analyst "$PG_ANALYST_PASSWORD" disable)" in
+        *"no pg_hba.conf entry"*"no encryption"*) plain=rejected ;; *) plain=accepted ;;
+    esac
+    check "analyst without TLS is rejected" rejected "$plain"
+    case "$(psql_from host 127.0.0.1 "$PG_PORT" analyst wrong verify-full)" in
         *"password authentication failed"*) wrong=refused ;; *) wrong=accepted ;;
     esac
     check "a wrong password is refused" refused "$wrong"

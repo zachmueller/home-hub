@@ -9,7 +9,7 @@ data folder. See `docs/security.md`.
 | Service | Image | Memory limit | Reachable from |
 |---|---|---|---|
 | `mosquitto` | `eclipse-mosquitto` | 128MB | The LAN, on `MQTT_PORT` (8883): TLS only, and every client logs in with a client certificate |
-| `timescaledb` | `timescale/timescaledb` (PG16) | 1.5GB | The Compose network (as `router`) and the Mac (as `analyst`), on `PG_PORT` |
+| `timescaledb` | `timescale/timescaledb` (PG16) | 1.5GB | The Compose network (as `router`) and the Mac (as `analyst`, over TLS only), on `PG_PORT` |
 | `router` | `home-hub/router`, built by `make image` | 256MB | Nothing: it only connects out |
 | `homeassistant` | `ghcr.io/home-assistant/home-assistant` | 1.2GB | Every interface the Pi has, on 8123 (host networking), behind its own login |
 | `firmware` | `nginx` | 32MB | The LAN, on `FIRMWARE_PORT` |
@@ -102,6 +102,12 @@ mosquitto_sub -h <HUB_BIND_IP> -p 8883 --cafile <ca folder>/ca.pem \
   filled in from `.env` each time the container starts. The owner role can't
   connect over the network at all: `migrate` reaches Postgres over its Unix
   socket, through a shared volume.
+- **`analyst` must use TLS**, since it's the one role that connects over the
+  LAN (`hostssl` in `pg_hba.conf`). Postgres's certificate names the hub's
+  address. In Grafana on the Mac, the data source's TLS mode is
+  `verify-full`, with `ca.pem` as its CA certificate (with `psql`:
+  `sslmode=verify-full sslrootcert=<ca folder>/ca.pem`). The router stays
+  without TLS: its connection never leaves the Compose network.
 - **The Postgres settings from the design note are pinned as flags** in the
   Compose file. The image still runs `timescaledb-tune` on its first start,
   and `scripts/check-postgres-tuning` shows the two side by side.
