@@ -1,0 +1,102 @@
+# The local dev stack. Start it with `make dev-up`, which also applies the
+# database migrations.
+#
+# Every published port is bound to 127.0.0.1, so nothing here is reachable
+# from another machine. Every value comes from the repo's .env file.
+#
+# No service bind-mounts files from the repo: config is copied into small
+# local images instead, so the stack works wherever the Docker daemon runs.
+#
+# All images are multi-arch, so the same tags run on the Pi (arm64).
+
+name: home-hub-dev
+
+services:
+  timescaledb:
+    # The Community edition (not an -oss tag): compression and continuous
+    # aggregates need it.
+    image: timescale/timescaledb:2.32.3-pg16
+    # Stop TimescaleDB's own usage reporting: nothing here phones home.
+    command: ["postgres", "-c", "timescaledb.telemetry_level=off"]
+    environment:
+      POSTGRES_DB: ${PG_DATABASE:?set in .env}
+      POSTGRES_USER: ${PG_OWNER_USER:?set in .env}
+      POSTGRES_PASSWORD: ${PG_OWNER_PASSWORD:?set in .env}
+    ports:
+      - "127.0.0.1:${PG_PORT:?set in .env}:5432"
+    volumes:
+      - timescaledb-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, so it only passes once first-run setup has finished and the
+      # real server is up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  mosquitto:
+    # eclipse-mosquitto plus the dev config: see mosquitto/Dockerfile.
+    build: ./mosquitto
+    image: home-hub-dev/mosquitto
+    environment:
+      MQTT_ROUTER_PASSWORD: ${MQTT_ROUTER_PASSWORD:?set in .env}
+      MQTT_HOMEASSISTANT_PASSWORD: ${MQTT_HOMEASSISTANT_PASSWORD:?set in .env}
+      MQTT_ADMIN_PASSWORD: ${MQTT_ADMIN_PASSWORD:?set in .env}
+      MQTT_DEVICE_PASSWORD: ${MQTT_DEVICE_PASSWORD:?set in .env}
+      MQTT_DEV_DEVICES: ${MQTT_DEV_DEVICES:?set in .env}
+    ports:
+      - "127.0.0.1:${MQTT_PORT:?set in .env}:1883"
+    volumes:
+      - mosquitto-data:/mosquitto/data
+    healthcheck:
+      # Passes only if the broker accepts a real login.
+      test: ["CMD-SHELL", "mosquitto_pub -h 127.0.0.1 -u admin -P \"$${MQTT_ADMIN_PASSWORD}\" -t dev/healthcheck -m ok"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Dev only. On the real setup Grafana runs on the Mac, outside the Pi's
+  # stack, and reads the Pi's database over the LAN.
+  grafana:
+    # grafana-oss plus the provisioned data source: see grafana/Dockerfile.
+    build: ./grafana
+    image: home-hub-dev/grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set in .env}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      # Read by the provisioned data source.
+      PG_DATABASE: ${PG_DATABASE:?set in .env}
+      PG_ANALYST_PASSWORD: ${PG_ANALYST_PASSWORD:?set in .env}
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:?set in .env}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/api/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # Optional, to check MQTT Discovery: `make dev-up-ha`.
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.12.3
+    profiles: ["ha"]
+    ports:
+      - "127.0.0.1:${HA_PORT:?set in .env}:8123"
+    volumes:
+      - homeassistant-config:/config
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+
+volumes:
+  timescaledb-data:
+  mosquitto-data:
+  grafana-data:
+  homeassistant-config:

@@ -1,0 +1,26 @@
+# Dev access rules, written by hand from the hub note's "Access rules" table.
+# WP4 replaces this with the file acl-gen writes from the router's config.
+
+# Each device: write under its own ID, read its own commands. %u is the
+# username, which is the device_id.
+pattern write telemetry/%u/#
+pattern read cmd/%u/#
+
+user router
+topic write ha/#
+topic write homeassistant/#
+topic write telemetry/hub/#
+topic read telemetry/#
+topic read ha/+/set
+topic read cmd/#
+# One line per guarded device.
+topic write cmd/sigen_inverter/#
+
+user homeassistant
+topic read ha/#
+topic read homeassistant/#
+# One line per guarded device.
+topic write ha/sigen_inverter/set
+
+user admin
+topic readwrite #

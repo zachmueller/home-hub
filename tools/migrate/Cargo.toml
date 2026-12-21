@@ -1,0 +1,16 @@
+[package]
+name = "migrate"
+version = "0.1.0"
+description = "Applies the numbered SQL migrations in db/ and sets the database role passwords"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+postgres-protocol = "0.6"
+tokio = { version = "1", features = ["macros", "rt"] }
+tokio-postgres = "0.7"

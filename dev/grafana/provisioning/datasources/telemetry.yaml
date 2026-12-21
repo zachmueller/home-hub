@@ -1,0 +1,23 @@
+# The telemetry database, read as the read-only `analyst` role.
+apiVersion: 1
+
+datasources:
+  - name: Telemetry
+    uid: telemetry
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: timescaledb:5432
+    user: analyst
+    isDefault: true
+    editable: false
+    jsonData:
+      database: ${PG_DATABASE}
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: true
+      # `analyst` is limited to 3 connections. Keep one free for psql.
+      maxOpenConns: 2
+      maxIdleConns: 1
+      connMaxLifetime: 14400
+    secureJsonData:
+      password: ${PG_ANALYST_PASSWORD}

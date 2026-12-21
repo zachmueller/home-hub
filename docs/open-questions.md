@@ -41,3 +41,56 @@ the repo, so a reader of the public repo can't follow them.
 
 **Suggested default:** copy the spec into `docs/spec.md` once it leaves draft,
 with a line saying which copy is the source of truth.
+
+## 4. What does `db_rows_per_day` read from?
+
+**Blocks:** WP3 (health metrics).
+
+The router note defines it as "rows inserted over the last 24h". The Access
+table gives `router` only `INSERT` on `sensor_readings`, so it can't count
+them, and it can't read `readings_1m` either. (The size functions do work for
+`router` as granted.)
+
+**Suggested default:** a new migration with `GRANT SELECT ON readings_1m TO
+router`, and the metric is `sum(count)` over the last 24 hours of that view.
+It's a small read of the rollup, not of raw data, and it survives a router
+restart, which an in-memory counter wouldn't.
+
+## 5. The router can't read `homeassistant/#`, but Discovery cleanup needs it
+
+**Blocks:** WP3 (Discovery) and WP4 (`acl-gen`).
+
+The build plan has the router read the retained
+`homeassistant/+/<device>/+/config` topics at startup, to clear entities that
+left the allowlist. The hub note's access rules table gives `router` write
+access to `homeassistant/#` but not read access, and `acl-gen` is meant to
+match that table exactly.
+
+**Suggested default:** add `homeassistant/#` to the router's Read column in
+the table, and generate the ACL from that.
+
+## 6. Is the default `time` index on each hypertable wanted?
+
+**Blocks:** nothing.
+
+`create_hypertable` as written in the store note also creates an index on
+`time DESC` for each hypertable (`sensor_readings_time_idx` and so on). The
+unique `(series_id, time DESC)` index plus chunk exclusion already serve the
+queries in the notes, so on `sensor_readings` the extra index is mostly cost:
+it grows the open chunk that `db_open_chunk_bytes` watches.
+
+**Suggested default:** leave it as the note has it for now. Measure it in the
+WP6 sizing report, and if it's a large share, drop it in a new migration.
+
+## 7. Rehearsing the Pi's `deploy/` stack on the Mac needs the repo's folder shared with Docker
+
+**Blocks:** the last step of WP4.
+
+The Pi's Compose file bind-mounts its config. On this Mac, Colima shares only
+the home folder with its VM, and the repo is on another volume, so those
+mounts arrive empty. The dev stack avoids bind mounts for this reason, but the
+Pi's stack should keep them.
+
+**Suggested default:** add the repo's volume to Colima's `mounts` and restart
+it (this restarts every container it runs), or rehearse from a copy of
+`deploy/` under the home folder.

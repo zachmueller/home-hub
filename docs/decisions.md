@@ -117,3 +117,77 @@ With warnings as errors, and `telemetry-spec` denies `missing_docs`.
 
 **Why:** the crate's docs are how each item is tied back to the spec section
 it implements, so a missing or broken one should fail the check.
+
+## 11. Migrations are applied by a `migrate` binary, with the SQL compiled in (WP2)
+
+`tools/migrate` embeds the files in `db/` and records what it has applied in a
+`schema_migrations` table. Each migration runs in one transaction, so a failed
+one leaves nothing behind. A session advisory lock stops two runs overlapping.
+
+It refuses to continue if an applied migration's SQL has changed since (it
+keeps a checksum), or if the database has a migration the build doesn't know.
+Fix a mistake with a new migration, not by editing an old one.
+
+**Why a binary and not a `psql` script:** the router's integration tests can
+call it as a library, and on the Pi it can ship inside the router's image, so
+`docker compose run --rm migrate` needs no extra image or mounted files.
+
+## 12. Role passwords are set by `migrate`, from the environment, on every run (WP2)
+
+The roles migration creates `router` and `analyst` with no password, so they
+can't log in. `migrate` then sets each one from `PG_ROUTER_PASSWORD` and
+`PG_ANALYST_PASSWORD`. It hashes the password itself and sends only the
+SCRAM-SHA-256 verifier, so the password never appears in a statement or a
+server log.
+
+Rotating a password is: change the value, run `migrate` again.
+
+## 13. Only `router` may create temporary tables (WP2)
+
+Postgres lets every role create temporary tables by default. The roles
+migration takes that away from `PUBLIC` and gives it back to `router`, which
+needs it for its staging tables.
+
+**Why:** the Access table says `analyst` is read-only, and a temporary table
+is a way to write to the hub's disk.
+
+## 14. The router's staging tables spell out their columns (WP2, binds WP3)
+
+The store note creates the staging table with `LIKE sensor_readings`. Postgres
+requires `SELECT` on the source table for that, and the Access table gives
+`router` only `INSERT` on `sensor_readings`. So the router must create its
+staging tables with explicit column lists. `INSERT … SELECT … ON CONFLICT DO
+NOTHING` itself works with `INSERT` alone. The database test covers both.
+
+## 15. The continuous aggregates are created `WITH NO DATA` (WP2)
+
+That is the only change from the store note's SQL. Without it the statement
+can't run inside a transaction. The tables are empty when the migration runs,
+so the result is the same, and the refresh policies fill the views from then
+on.
+
+## 16. The dev stack (WP2)
+
+- **Pinned images:** `timescale/timescaledb:2.32.3-pg16`,
+  `eclipse-mosquitto:2.0.23`, `grafana/grafana-oss:13.0.2` and
+  `ghcr.io/home-assistant/home-assistant:2026.12.3`.
+- **Ports are published on `127.0.0.1` only**, on unusual defaults (15432,
+  11883, 13000, 18123) so they don't clash with services a developer already
+  runs.
+- **No bind mounts from the repo.** Config is copied into small local images.
+  A Docker VM only shares some host folders (Colima shares the home folder and
+  nothing else by default), and a bind mount from anywhere else silently
+  arrives as an empty directory.
+- **TimescaleDB's usage reporting is off** (`timescaledb.telemetry_level=off`).
+  The hub sends nothing outside the house, so the Pi's config (WP4) should set
+  the same.
+- **Grafana's data source is capped at 2 connections**, because `analyst` is
+  limited to 3 and one should stay free for `psql`.
+- **`.env` is generated** by `make .env` with a random password for every
+  `change-me` in `.env.example`.
+
+## 17. The database test needs Docker, so it's separate from `make check` (WP2)
+
+`make test-db` starts a fresh TimescaleDB container, runs every migration,
+and checks the policies, chunk intervals and role rights. It's marked
+`#[ignore]`, so `make check` stays fast and works without Docker.

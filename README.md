@@ -24,7 +24,7 @@ Early. The pieces below are being built in order, and most don't exist yet.
 | `router/` | The ingestion and routing service: MQTT in, TimescaleDB and Home Assistant out |
 | `devices/sigen-core/` | The inverter firmware's logic, with no I/O, so it's tested on a desktop |
 | `firmware/sigen-esp32/` | The ESP32 app. It sits outside the Cargo workspace because it has its own toolchain |
-| `tools/` | `acl-gen`, `fake-modbus`, `sigen-sim`, `history-import` |
+| `tools/` | `migrate`, `acl-gen`, `fake-modbus`, `sigen-sim`, `history-import` |
 | `db/` | Numbered SQL migrations |
 | `deploy/` | Config for the Pi: Compose, Mosquitto, Postgres, nginx, Home Assistant |
 | `dev/` | A local Compose stack for development |
@@ -38,8 +38,12 @@ You need a stable Rust toolchain (`rust-toolchain.toml` pins the channel),
 ```sh
 make check              # fmt, clippy, tests and docs: must pass before every commit
 make dev-up             # start the local stack and apply migrations
+make test-db            # run the migrations on a fresh container and check the result
 make test-integration   # router tests against the local stack
 ```
+
+`make help` lists every target. The dev stack is described in
+[dev/README.md](dev/README.md).
 
 Building the firmware needs the ESP toolchain as well. See
 [docs/toolchain.md](docs/toolchain.md).

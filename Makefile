@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: help check fmt fmt-check clippy test doc dev-up dev-down test-integration
+.PHONY: help check fmt fmt-check clippy test doc dev-up dev-up-ha dev-down dev-reset dev-ps test-db test-integration
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -26,11 +26,34 @@ test:
 doc:
 	RUSTDOCFLAGS="-D warnings" $(CARGO) doc --workspace --no-deps --quiet
 
-dev-up: ## Start the local dev stack and apply migrations (WP2)
-	@echo "dev-up: not built yet, it arrives with WP2" >&2; exit 1
+# --- Local dev stack ---------------------------------------------------------
 
-dev-down: ## Stop the local dev stack (WP2)
-	@echo "dev-down: not built yet, it arrives with WP2" >&2; exit 1
+COMPOSE_DEV = docker compose --env-file .env -f dev/compose.yaml
+# Runs a command with the values from .env in its environment.
+WITH_ENV = set -a && . ./.env && set +a &&
+
+.env: ## Create .env with random dev passwords (only if there isn't one)
+	./dev/make-env.sh
+
+dev-up: .env ## Start the local dev stack and apply migrations
+	$(COMPOSE_DEV) up -d --build --wait
+	$(WITH_ENV) $(CARGO) run --quiet -p migrate
+
+dev-up-ha: .env ## The same, plus Home Assistant
+	$(COMPOSE_DEV) --profile ha up -d --build --wait
+	$(WITH_ENV) $(CARGO) run --quiet -p migrate
+
+dev-down: ## Stop the local dev stack, keeping its data
+	$(COMPOSE_DEV) --profile ha down
+
+dev-reset: ## Stop the local dev stack and delete its data
+	$(COMPOSE_DEV) --profile ha down --volumes
+
+dev-ps: ## Show the dev stack's containers
+	$(COMPOSE_DEV) --profile ha ps
+
+test-db: ## Database tests: run the migrations on a fresh container (needs Docker)
+	$(CARGO) test -p migrate --test fresh_database -- --ignored
 
 test-integration: ## Router integration tests against the dev stack (WP3)
 	@echo "test-integration: not built yet, it arrives with WP3" >&2; exit 1
