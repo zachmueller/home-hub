@@ -938,3 +938,27 @@ that compresses its chunks once they're more than 7 days old.
 - **`readings_1h` stays uncompressed**: about 20MB for the whole archive.
 - `make test-db` checks the settings and the policy, and the deploy
   rehearsal expects six migrations.
+
+## 49. When a new firmware image marks itself valid (WP7)
+
+`sigen_core::validate::ImageCheck` is the rule, so it's tested on the desktop
+with the rest of the logic, and the firmware only acts on its verdict. It's
+checked against `Engine::status()` on every pass of the main loop while the
+running image is pending verify.
+
+- **Healthy, at a check,** means all of these: polling has started (so SNTP
+  has synced), MQTT is connected, data arrived from the inverter in the last
+  10s, and the published count grew in the last 10s. The data check is there
+  because the published count includes messages with only the firmware's own
+  values (decision 36). The publish check is there because "connected" is
+  only what the engine has been told, and a message that went into the ring
+  buffer hasn't gone out.
+- **Valid after 5 minutes healthy without a break.** The note's "about 5
+  minutes of telemetry" is read as 5 unbroken minutes, so a short outage in
+  the middle doesn't count towards it. Any unhealthy check starts the 5
+  minutes again. 10s is the freshness limit because degraded mode starts
+  5s after the last data, and at 0.5Hz a message goes out every 2s.
+- **Roll back after 30 minutes without becoming valid.** This is open
+  question 10's suggested default. The note leaves it out, and without it an
+  image that runs but can't reach the broker would never be reverted.
+- Once valid, it stays valid: the check isn't run again on that boot.

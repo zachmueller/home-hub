@@ -22,6 +22,7 @@
 //! | Resilience (degraded mode, rediscovery, recycle, backoff) | [`link`], [`rediscover`] |
 //! | (the traits for every clock, socket and storage call) | [`io`] |
 //! | Firmware (OTA command), and Resilience (the main loop) | [`command`], [`engine`] |
+//! | Firmware (when a new image marks itself valid) | [`validate`] |
 
 #![deny(missing_docs)]
 
@@ -42,6 +43,7 @@ pub mod regmap;
 pub mod sensors;
 mod tables;
 pub mod testing;
+pub mod validate;
 
 /// The inverter's `device_id` (spec: *Naming*).
 pub const DEVICE_ID: &str = "sigen_inverter";

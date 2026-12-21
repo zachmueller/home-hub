@@ -9,6 +9,8 @@
 //!
 //! Note: *Resilience* ("Rediscovery").
 
+use std::net::Ipv4Addr;
+
 use crate::fields::{Value, by_sensor_id};
 use crate::io::Clock;
 use crate::modbus::{Client, Endpoint, ReadRequest, Transport};
@@ -43,6 +45,16 @@ pub fn serial_of(identity: &[u8]) -> Option<String> {
         Value::Text(serial) => Some(serial),
         Value::Number(_) => None,
     }
+}
+
+/// The addresses a sweep tries: every host on the device's own /24 (note:
+/// "sweep the ESP32's own /24"), whatever the netmask, except the network
+/// and broadcast addresses and the device itself. At most 253.
+pub fn sweep_hosts(own: Ipv4Addr) -> impl Iterator<Item = Ipv4Addr> {
+    let [a, b, c, me] = own.octets();
+    (1..=254)
+        .filter(move |&d| d != me)
+        .map(move |d| Ipv4Addr::new(a, b, c, d))
 }
 
 /// Probes each candidate and returns the ones reporting `serial`, fastest
@@ -172,6 +184,24 @@ mod tests {
             2000,
         );
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn the_sweep_covers_the_own_slash_24_and_nothing_else() {
+        let own = Ipv4Addr::new(192, 0, 2, 40);
+        let hosts: Vec<_> = sweep_hosts(own).collect();
+        assert_eq!(hosts.len(), 253);
+        assert_eq!(hosts[0], Ipv4Addr::new(192, 0, 2, 1));
+        assert_eq!(hosts[252], Ipv4Addr::new(192, 0, 2, 254));
+        assert!(!hosts.contains(&own));
+        assert!(hosts.iter().all(|h| h.octets()[..3] == [192, 0, 2]));
+        // The network and broadcast addresses are left out.
+        assert!(!hosts.contains(&Ipv4Addr::new(192, 0, 2, 0)));
+        assert!(!hosts.contains(&Ipv4Addr::new(192, 0, 2, 255)));
+        // At .1 the device is still left out, and an address that is no
+        // host of its own leaves out nothing but the ends.
+        assert_eq!(sweep_hosts(Ipv4Addr::new(192, 0, 2, 1)).count(), 253);
+        assert_eq!(sweep_hosts(Ipv4Addr::new(192, 0, 2, 255)).count(), 254);
     }
 
     #[test]
