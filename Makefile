@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: dev-certs firmware-build firmware-image history-import test-import bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
+.PHONY: dev-certs firmware-provision firmware-build firmware-image history-import test-import bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -101,6 +101,14 @@ firmware-image: firmware-build ## Write the OTA image and its .sha256 to firmwar
 		$(FIRMWARE_TARGET)/sigen-esp32 $(FIRMWARE_DIR)/out/$(FIRMWARE_VERSION).bin
 	cd $(FIRMWARE_DIR)/out && shasum -a 256 $(FIRMWARE_VERSION).bin > $(FIRMWARE_VERSION).bin.sha256
 	@cat $(FIRMWARE_DIR)/out/$(FIRMWARE_VERSION).bin.sha256
+
+# The hub's CA folder (deploy/scripts/make-certs ca), for provisioning.
+CA ?=
+PROVISION_ARGS ?=
+
+firmware-provision: ## A new client certificate (and PROVISION_ARGS settings) into a USB-connected board's mailbox: CA=<ca folder>
+	@test -n "$(CA)" || { echo "firmware-provision: set CA to the hub's CA folder" >&2; exit 2; }
+	$(FIRMWARE_DIR)/scripts/provision $(CA) $(PROVISION_ARGS)
 
 # --- Broker access rules -----------------------------------------------------
 

@@ -2,6 +2,7 @@
 resolver = "3"
 # Crates are added as their work packages land.
 members = [
+    "devices/device-provision",
     "devices/sigen-core",
     "router",
     "telemetry-spec",

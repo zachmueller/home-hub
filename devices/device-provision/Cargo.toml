@@ -1,0 +1,18 @@
+[package]
+name = "device-provision"
+version = "0.1.0"
+description = "The provisioning record a device's credential and settings travel in, over USB into its flash mailbox"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The firmware (firmware/sigen-esp32) builds this crate for the ESP32 too, so
+# it has no dependencies at all.
+[dependencies]
+
+[[bin]]
+name = "device-provision"
+path = "src/main.rs"

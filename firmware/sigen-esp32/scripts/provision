@@ -1,0 +1,80 @@
+#!/bin/sh
+# Provisions the inverter's ESP32 over USB: a new client certificate and key
+# for its MQTT login (`sigen_inverter`), and optionally its NVS settings, in
+# one record written to the flash mailbox (the first sector of `spare`). On
+# its next boot the firmware moves them into its encrypted NVS and erases
+# the mailbox. See firmware/sigen-esp32/README.md and docs/security.md.
+#
+#   scripts/provision <ca folder> [--port PORT] [--modbus-host HOST]
+#                     [--sample-period 1|2] [--out FILE]
+#
+# - <ca folder> is the hub's CA (deploy/scripts/make-certs ca). Its key comes
+#   from 1Password, as make-certs does it.
+# - --port is the board's serial port, for espflash (it finds one if left
+#   out).
+# - --out writes the record to FILE instead of to a board, which is for
+#   tests and for looking at it with `device-provision show`.
+#
+# The key is made here, goes into the record, and is deleted with the
+# temporary folder: it's kept nowhere but the board (decision 58). To replace
+# it, run this again. The certificate stays in the CA folder's issued/, which
+# is what `make-certs revoke` needs if the board is ever lost.
+#
+# Set ESPFLASH to choose espflash. MAKE_CERTS and DEVICE_PROVISION override
+# the two tools (the tests do).
+set -eu
+
+cd "$(dirname "$0")/../../.."
+espflash=${ESPFLASH:-espflash}
+make_certs=${MAKE_CERTS:-deploy/scripts/make-certs}
+
+usage() { sed -n '8,9p' "$0" | sed 's/^# *//' >&2; exit 2; }
+[ $# -ge 1 ] || usage
+ca=$1
+shift
+port="" modbus_host="" sample_period="" out=""
+while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || usage
+    case "$1" in
+        --port) port=$2 ;;
+        --modbus-host) modbus_host=$2 ;;
+        --sample-period) sample_period=$2 ;;
+        --out) out=$2 ;;
+        *) usage ;;
+    esac
+    shift 2
+done
+
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+"$make_certs" client "$ca" "$work" sigen_inverter deploy/router.toml
+
+set -- write "$work/record.bin" --cert "$work/sigen_inverter.pem" --key "$work/sigen_inverter.key"
+[ -z "$modbus_host" ] || set -- "$@" --modbus-host "$modbus_host"
+[ -z "$sample_period" ] || set -- "$@" --sample-period "$sample_period"
+if [ -n "${DEVICE_PROVISION:-}" ]; then
+    $DEVICE_PROVISION "$@"
+else
+    cargo run --quiet -p device-provision -- "$@"
+fi
+
+if [ -n "$out" ]; then
+    cp "$work/record.bin" "$out"
+    echo "provision: wrote the record to $out (it holds the device's key: delete it when done)" >&2
+    exit 0
+fi
+
+# The mailbox is the start of `spare`, from the partition table.
+offset=$(awk -F, '$1 ~ /^spare/ { gsub(/ /, "", $4); print $4 }' firmware/sigen-esp32/partitions.csv)
+[ -n "$offset" ] || { echo "provision: no spare partition in partitions.csv" >&2; exit 1; }
+# shellcheck disable=SC2086 # the port option is empty or two words
+"$espflash" write-bin ${port:+--port "$port"} "$offset" "$work/record.bin"
+serial=$(openssl x509 -in "$work/sigen_inverter.pem" -noout -serial | sed 's/^serial=//')
+cat >&2 <<END
+provision: the record is in the board's mailbox, with certificate $serial.
+Reset the board: on boot it moves the record into NVS and erases the
+mailbox, and logs which keys it set. If an earlier certificate for this board
+might still be out there, revoke it (deploy/scripts/make-certs revoke).
+END

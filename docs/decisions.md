@@ -1346,3 +1346,28 @@ certificates, for the Pi, the dev stack and the tests alike.
   `verify-full` against `ca.pem`. The rehearsal checks that `analyst`
   connects that way, gets TLS (`pg_stat_ssl`), and is refused without it.
 - **The dev stack's Postgres has no TLS.** It's only on loopback.
+
+## 63. The provisioning record (security step 7, answers 16 and 19)
+
+`devices/device-provision` is the record's format, with no dependencies, so
+the firmware builds it unchanged and `make check` tests it. Its binary
+writes and shows records, and `firmware/sigen-esp32/scripts/provision`
+(`make firmware-provision CA=<ca folder>`) uses it.
+
+- **One sector (4KB):** a magic that ends in the format's version, a
+  length, the entries, and a CRC-32 over the length and the entries. The
+  rest is `0xFF`. A sector without the magic (an erased one) holds no
+  record. A bad checksum, an unknown key or version, a duplicate, or a value
+  that fails its check rejects the whole record, so a partial write can't
+  set half the keys.
+- **The keys are NVS's:** `tls_cert`, `tls_key`, `modbus_host`,
+  `sample_period`, each checked as the firmware will use it: PEM blocks of
+  the right kind (ASCII, no NUL), a host of at most 127 characters, a
+  period of 1 or 2. A certificate and its key go together.
+- **The script makes a new key every time**, with `make-certs client` for
+  `sigen_inverter`, into a private temporary folder that's deleted on exit.
+  So the key exists only in the record and then the board. The
+  certificate stays in the CA folder's `issued/`, which `make-certs revoke`
+  needs. It writes the record at `spare`'s offset, read from
+  `partitions.csv`, with `espflash write-bin`. `--out` writes a file instead,
+  which the test uses: no board, and no `espflash`.
