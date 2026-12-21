@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: history-import test-import bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
+.PHONY: firmware-build firmware-image history-import test-import bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -76,6 +76,31 @@ bench: ## The end-to-end bench test, BENCH_MINUTES long (default 60). Needs Dock
 	$(MAKE) dev-up-ha
 	dev/ha-setup.sh
 	$(WITH_ENV) $(CARGO) test -p sigen-sim --test bench -- --ignored --nocapture
+
+# --- The ESP32 firmware ------------------------------------------------------
+
+# Needs Espressif's toolchain (docs/toolchain.md). `make check` doesn't, and
+# never builds this. The build-time config comes from the environment: see
+# firmware/sigen-esp32/.env.example. Without it the image has placeholders.
+FIRMWARE_DIR = firmware/sigen-esp32
+FIRMWARE_TARGET = $(FIRMWARE_DIR)/target/xtensa-esp32s3-espidf/release
+FIRMWARE_VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(FIRMWARE_DIR)/Cargo.toml | head -n 1)
+ESP_IDF_VERSION = $(shell sed -n 's/^ESP_IDF_VERSION = "\(.*\)"/\1/p' $(FIRMWARE_DIR)/.cargo/config.toml)
+ESP_EXPORT ?= $(HOME)/export-esp.sh
+GEN_ESP32PART = $(FIRMWARE_DIR)/.embuild/espressif/esp-idf/$(ESP_IDF_VERSION)/components/partition_table/gen_esp32part.py
+
+firmware-build: ## Build the ESP32 firmware, and check its partition table (needs the ESP toolchain)
+	@test -f $(ESP_EXPORT) || { echo "firmware-build: no $(ESP_EXPORT): install the ESP toolchain first (docs/toolchain.md)" >&2; exit 1; }
+	. $(ESP_EXPORT) && cd $(FIRMWARE_DIR) && $(CARGO) build --release
+	python3 $(GEN_ESP32PART) --quiet --flash-size 16MB $(FIRMWARE_DIR)/partitions.csv $(FIRMWARE_TARGET)/partitions.bin
+	@echo "firmware-build: $(FIRMWARE_TARGET)/sigen-esp32, with bootloader.bin and partitions.bin beside it"
+
+firmware-image: firmware-build ## Write the OTA image and its .sha256 to firmware/sigen-esp32/out/ (needs espflash)
+	mkdir -p $(FIRMWARE_DIR)/out
+	espflash save-image --chip esp32s3 --flash-size 16mb --partition-table $(FIRMWARE_DIR)/partitions.csv \
+		$(FIRMWARE_TARGET)/sigen-esp32 $(FIRMWARE_DIR)/out/$(FIRMWARE_VERSION).bin
+	cd $(FIRMWARE_DIR)/out && shasum -a 256 $(FIRMWARE_VERSION).bin > $(FIRMWARE_VERSION).bin.sha256
+	@cat $(FIRMWARE_DIR)/out/$(FIRMWARE_VERSION).bin.sha256
 
 # --- Broker access rules -----------------------------------------------------
 

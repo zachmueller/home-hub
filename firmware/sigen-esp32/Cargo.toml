@@ -1,0 +1,41 @@
+[package]
+name = "sigen-esp32"
+version = "0.1.0"
+description = "The Sigenergy inverter logger's ESP32-S3 firmware: sigen-core on ESP-IDF"
+edition = "2024"
+license = "MIT"
+publish = false
+# ESP-IDF builds its C components with CMake: see docs/toolchain.md.
+build = "build.rs"
+
+# Outside the home-hub workspace (its own target and toolchain), so it has
+# its own lock file and target directory.
+
+[[bin]]
+name = "sigen-esp32"
+# There's no test harness on the device. The logic is tested on the desktop,
+# in sigen-core.
+harness = false
+test = false
+bench = false
+
+[profile.release]
+opt-level = "s"
+# Symbols cost nothing on flash and make panics and core dumps readable.
+debug = true
+
+[profile.dev]
+debug = true
+opt-level = "z"
+
+[dependencies]
+esp-idf-svc = "0.54"
+log = "0.4"
+sigen-core = { path = "../../devices/sigen-core" }
+telemetry-spec = { path = "../../telemetry-spec" }
+
+[build-dependencies]
+embuild = "0.33"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

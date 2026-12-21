@@ -1,0 +1,4 @@
+# Espressif's Rust toolchain for the Xtensa ESP32-S3, installed by `espup`
+# (docs/toolchain.md). The rest of the repo uses stable.
+[toolchain]
+channel = "esp"

@@ -10,8 +10,12 @@ password_file
 *.pem
 live-cert/
 
-# Firmware images
+# Firmware images, and what the ESP-IDF build downloads and generates
 *.bin
+firmware/sigen-esp32/.embuild/
+firmware/sigen-esp32/out/
+firmware/sigen-esp32/sdkconfig
+firmware/sigen-esp32/components_*.lock
 
 # Local archive cache and test output
 /data/

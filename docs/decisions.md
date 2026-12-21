@@ -962,3 +962,46 @@ running image is pending verify.
   question 10's suggested default. The note leaves it out, and without it an
   image that runs but can't reach the broker would never be reverted.
 - Once valid, it stays valid: the check isn't run again on that boot.
+
+## 50. The firmware crate, and the flash layout (WP7)
+
+`firmware/sigen-esp32` was written by hand in the shape of
+`esp-idf-template`, rather than generated with `cargo-generate`.
+
+- **Versions:** `esp-idf-svc` 0.54 and ESP-IDF v5.5.5 (the default of
+  `esp-idf-sys` 0.39), pinned in `.cargo/config.toml`, so a rebuild from a
+  tagged commit gets the same ESP-IDF and the same bootloader. Edition 2024,
+  like the workspace. ESP-IDF and its tools download into the crate's
+  `.embuild/` (`ESP_IDF_TOOLS_INSTALL_DIR = "workspace"`), which is
+  gitignored.
+- **The partition table is given to `espflash`, not to the build.**
+  `esp-idf-sys` doesn't use `CONFIG_PARTITION_TABLE_CUSTOM` (its README says
+  not to set it), so `partitions.csv` takes effect only when it's flashed with
+  `--partition-table`. `make firmware-build` checks it with ESP-IDF's own
+  `gen_esp32part.py`. The first USB flash must also name the bootloader that
+  the build makes (`--bootloader`), because `espflash`'s built-in one has no
+  rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is a bootloader setting).
+  `firmware/sigen-esp32/README.md` has the command.
+- **The layout** (16MB): `nvs` 84KB at 0x9000, `otadata` 8KB at 0x1E000,
+  `ota_0` and `ota_1` 6MB each at 0x20000 and 0x620000, `coredump` 256KB at
+  0xC20000, and `spare` (data, subtype `undefined`) 3.6MB at 0xC60000 to the
+  end. `espflash` refuses a custom data subtype such as 0x40, though ESP-IDF
+  allows it, so `spare` uses ESP-IDF's subtype for data of no set use.
+  - No factory app: the USB flash writes `ota_0`, and every update writes the
+    other slot. A factory slot would only hold a third copy.
+  - 6MB slots leave a release build room to grow several times over, which
+    matters more than the spare space, because a bigger slot needs USB.
+  - `nvs` takes the space up to the first 64KB boundary instead of leaving a
+    20KB gap.
+  - `coredump` and `spare` are there now so a later firmware can use them
+    without a new table: core dumps are already on
+    (`CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH`), and `spare` is unused.
+- **The image's header names `sigen-esp32` and the crate's version**
+  (`esp_app_desc!`), which an OTA update checks (decision 54).
+- **`sigen-core` and `telemetry-spec` build for `xtensa-esp32s3-espidf`
+  unchanged**, so neither needed a fix for the device.
+- **`libc` is held at 0.2.191** in the firmware's `Cargo.lock`, the version
+  `esp-idf-sys` 0.39 was released with. 0.2.192 dropped `flock` for ESP-IDF,
+  which breaks `esp-idf-sys`'s own libc checks. Check this before running
+  `cargo update` there.
+- **The first image is 1.09MB**, 17% of its slot.

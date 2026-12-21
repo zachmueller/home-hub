@@ -1,0 +1,32 @@
+# The flash layout of the Waveshare ESP32-S3-ETH's 16MB flash (0x1000000).
+#
+# This must be right from the first USB flash: the bootloader and this table
+# are never updated over the air, so changing either means USB again.
+#
+# - The bootloader is at 0x0 and this table at 0x8000 (ESP-IDF's defaults
+#   for the ESP32-S3), so the first partition starts at 0x9000.
+# - Two 6MB app slots for OTA, and no factory app: the first USB flash
+#   writes ota_0, and each update writes the other slot. The first release
+#   build's image is 1.09MB (17% of a slot), so it can grow 5x.
+# - otadata says which slot boots, and holds rollback's "pending verify"
+#   state.
+# - nvs holds the configured Modbus host, the saved inverter serial and the
+#   sample rate (src/store.rs). It's 84KB, against ESP-IDF's default 24KB,
+#   so its wear levelling has room, and it fills the space up to the first
+#   app slot's 64KB boundary.
+# - coredump is where a panic or watchdog reset leaves its core dump.
+# - spare is reserved and unused, so a later firmware can use it (a log or a
+#   buffer that survives reboots, say) without a new table. Its subtype is
+#   `undefined` (0x06), ESP-IDF's for a data partition of no set use, which
+#   a firmware finds by its label. (espflash refuses other unnamed data
+#   subtypes, such as 0x40.)
+#
+# App partitions must start on a 64KB boundary, data ones on 4KB.
+#
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x15000
+otadata,    data, ota,      0x1E000,  0x2000
+ota_0,      app,  ota_0,    0x20000,  0x600000
+ota_1,      app,  ota_1,    0x620000, 0x600000
+coredump,   data, coredump, 0xC20000, 0x40000
+spare,      data, undefined, 0xC60000, 0x3A0000

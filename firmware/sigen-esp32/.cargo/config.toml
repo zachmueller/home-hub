@@ -1,0 +1,21 @@
+[build]
+target = "xtensa-esp32s3-espidf"
+
+[target.xtensa-esp32s3-espidf]
+linker = "ldproxy"
+# No runner: nothing is flashed from cargo. Flashing is a bench check (see
+# README.md), and needs the partition table and bootloader named explicitly.
+rustflags = ["--cfg", "espidf_time64"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[env]
+MCU = "esp32s3"
+# Pinned, so a rebuild from a tagged commit gets the same ESP-IDF. Changing it
+# changes the bootloader that's built, and the bootloader is only ever flashed
+# over USB.
+ESP_IDF_VERSION = "v5.5.5"
+# Keep ESP-IDF and its tools in this crate's .embuild/ (gitignored), not in
+# the home folder.
+ESP_IDF_TOOLS_INSTALL_DIR = "workspace"
