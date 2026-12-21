@@ -17,10 +17,12 @@
 //! | Firmware (the import mapping) | [`mapping`] |
 //! | Registers and sample rates (the tiers) | [`publish`] |
 //! | Resilience (compact binary samples) | [`message`] |
+//! | Resilience (the ring buffer) | [`buffer`] |
 //! | Static, and Resilience (device health) | [`sensors`] |
 
 #![deny(missing_docs)]
 
+pub mod buffer;
 pub mod fields;
 pub mod mapping;
 pub mod message;
