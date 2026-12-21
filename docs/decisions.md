@@ -487,3 +487,17 @@ for another device that the router let through.
     `RemoteEMSControlMode` enum, in the same style as the note's labels.
 - **The slow tier has 16 fields**, the rows of the note's table. The note's
   heading says 18.
+
+## 32. `fields.json` is generated and committed (WP5)
+
+`make export-mapping` writes the rename table to
+`devices/sigen-core/fields.json`, and a test fails if the committed copy is
+out of date, the same pattern as the `acl_file`s (decision 28). Each entry
+has the `sensor_id`, the register's key, address, width, type, gain and
+block, the unit factor, the tier and mode, the payload map and the value
+labels.
+
+**Why committed:** it's the import mapping, so a reviewer can see exactly
+what a change to `fields.toml` does to it, and a tool that isn't Rust can
+read it without building anything. Rust tools (the history import) can use
+`sigen_core::fields::FIELDS` directly.

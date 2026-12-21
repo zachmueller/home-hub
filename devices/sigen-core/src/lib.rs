@@ -14,11 +14,16 @@
 //! | Firmware (decode table and quirks) | [`regmap`] |
 //! | Registers and sample rates | [`fields`] |
 //! | Firmware (read-only Modbus client) | [`modbus`] |
+//! | Firmware (the import mapping) | [`mapping`] |
 
 #![deny(missing_docs)]
 
 pub mod fields;
+pub mod mapping;
 pub mod modbus;
 pub mod plan;
 pub mod regmap;
 mod tables;
+
+/// The inverter's `device_id` (spec: *Naming*).
+pub const DEVICE_ID: &str = "sigen_inverter";

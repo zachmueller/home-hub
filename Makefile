@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: help check fmt fmt-check clippy test doc image acl dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
+.PHONY: help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -33,6 +33,11 @@ IMAGE_PLATFORM ?= linux/arm64
 
 image: ## Build the router image (which also holds the migrate tool)
 	docker buildx build --platform $(IMAGE_PLATFORM) -f router/Dockerfile -t home-hub/router --load .
+
+# --- The inverter's import mapping ---------------------------------------------
+
+export-mapping: ## Write the inverter's rename table to devices/sigen-core/fields.json
+	$(CARGO) run --quiet -p sigen-core --bin export-mapping > devices/sigen-core/fields.json
 
 # --- Broker access rules -----------------------------------------------------
 
