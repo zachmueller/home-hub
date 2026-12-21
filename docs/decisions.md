@@ -844,3 +844,21 @@ library.
 - **Which series the rows join** is open question 9. It writes into
   `sigen_inverter`'s series by default (answer A), and `--device-id` gives
   answer B.
+
+## 44. The Grafana starter dashboard (WP6)
+
+`dev/grafana/provisioning/dashboards/inverter.json`, provisioned into a
+"Home hub" folder and read-only in the UI (change it in the repo). It reads
+`readings_1m` only, as the store note asks for anything longer than a few
+hours, and re-buckets it to Grafana's interval with `sum(sum) /
+sum(count)`, so a month stays a few hundred points a series.
+
+- **Panels:** the four power flows; battery SOC; the energy over the
+  selected range (the rise in each lifetime counter, so "Today" in the time
+  picker gives today's totals in the browser's time zone, with no zone in
+  the repo); PV string current and voltage; and the lifetime counters.
+- **The data source is the provisioned `telemetry` one** (by UID). The
+  Mac's Grafana, which reads the Pi, needs a PostgreSQL data source with the
+  same UID, or the dashboard's data source changed on import.
+- Every panel's query was run through Grafana's API against the imported
+  history and returns data. Nothing checked how the panels look.

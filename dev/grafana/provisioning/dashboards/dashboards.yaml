@@ -1,0 +1,12 @@
+# The starter dashboards, read from this folder. They're kept in the repo:
+# change them here, not in Grafana's UI.
+apiVersion: 1
+
+providers:
+  - name: home-hub
+    folder: Home hub
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards

@@ -1,0 +1,571 @@
+{
+  "uid": "sigen-inverter",
+  "title": "Inverter",
+  "description": "Power flows, battery, PV strings and energy, from readings_1m.",
+  "tags": [
+    "home-hub",
+    "sigen_inverter"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Power flows",
+      "description": "Mean power. Grid is positive when importing, battery positive when charging.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "telemetry"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 8
+      },
+      "interval": "1m",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "telemetry"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time_bucket(greatest($__interval_ms, 60000) * interval '1 millisecond', m.bucket) AS time,\n       s.sensor_id AS metric,\n       sum(m.sum) / sum(m.count) AS value\nFROM readings_1m m\nJOIN series s USING (series_id)\nWHERE s.device_id = 'sigen_inverter'\n  AND s.sensor_id IN ('pv_power_w', 'load_power_w', 'grid_power_w', 'battery_power_w')\n  AND $__timeFilter(m.bucket)\nGROUP BY 1, 2\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "insertNulls": 180000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv_power_w"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "PV"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "load_power_w"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Load"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "grid_power_w"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Grid"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "battery_power_w"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Battery"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Battery state of charge",
+      "description": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "telemetry"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "interval": "1m",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "telemetry"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time_bucket(greatest($__interval_ms, 60000) * interval '1 millisecond', m.bucket) AS time,\n       s.sensor_id AS metric,\n       sum(m.sum) / sum(m.count) AS value\nFROM readings_1m m\nJOIN series s USING (series_id)\nWHERE s.device_id = 'sigen_inverter'\n  AND s.sensor_id IN ('battery_soc_pct')\n  AND $__timeFilter(m.bucket)\nGROUP BY 1, 2\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "insertNulls": 180000
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "battery_soc_pct"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "SOC"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Energy over the time range",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "telemetry"
+      },
+      "description": "The rise in each lifetime counter over the selected range. Pick Today in the time picker for today's totals. A power cut can lose the device's last unflushed increment.",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "telemetry"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT (max(m.max) FILTER (WHERE s.sensor_id = 'pv_energy_total_wh') - min(m.min) FILTER (WHERE s.sensor_id = 'pv_energy_total_wh')) / 1000 AS \"PV\",\n       (max(m.max) FILTER (WHERE s.sensor_id = 'load_energy_total_wh') - min(m.min) FILTER (WHERE s.sensor_id = 'load_energy_total_wh')) / 1000 AS \"Load\",\n       (max(m.max) FILTER (WHERE s.sensor_id = 'grid_import_energy_total_wh') - min(m.min) FILTER (WHERE s.sensor_id = 'grid_import_energy_total_wh')) / 1000 AS \"Grid import\",\n       (max(m.max) FILTER (WHERE s.sensor_id = 'grid_export_energy_total_wh') - min(m.min) FILTER (WHERE s.sensor_id = 'grid_export_energy_total_wh')) / 1000 AS \"Grid export\",\n       (max(m.max) FILTER (WHERE s.sensor_id = 'battery_charge_energy_total_wh') - min(m.min) FILTER (WHERE s.sensor_id = 'battery_charge_energy_total_wh')) / 1000 AS \"Battery charge\",\n       (max(m.max) FILTER (WHERE s.sensor_id = 'battery_discharge_energy_total_wh') - min(m.min) FILTER (WHERE s.sensor_id = 'battery_discharge_energy_total_wh')) / 1000 AS \"Battery discharge\"\nFROM readings_1m m\nJOIN series s USING (series_id)\nWHERE s.device_id = 'sigen_inverter'\n  AND s.sensor_id IN ('pv_energy_total_wh', 'load_energy_total_wh', 'grid_import_energy_total_wh', 'grid_export_energy_total_wh', 'battery_charge_energy_total_wh', 'battery_discharge_energy_total_wh')\n  AND $__timeFilter(m.bucket)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatth",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "PV string current",
+      "description": "A shaded or failing string shows here first.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "telemetry"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "interval": "1m",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "telemetry"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time_bucket(greatest($__interval_ms, 60000) * interval '1 millisecond', m.bucket) AS time,\n       s.sensor_id AS metric,\n       sum(m.sum) / sum(m.count) AS value\nFROM readings_1m m\nJOIN series s USING (series_id)\nWHERE s.device_id = 'sigen_inverter'\n  AND s.sensor_id IN ('pv1_current_a', 'pv2_current_a', 'pv3_current_a', 'pv4_current_a')\n  AND $__timeFilter(m.bucket)\nGROUP BY 1, 2\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "amp",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "insertNulls": 180000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv1_current_a"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "String 1"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv2_current_a"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "String 2"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv3_current_a"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "String 3"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv4_current_a"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "String 4"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "PV string voltage",
+      "description": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "telemetry"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "interval": "1m",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "telemetry"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time_bucket(greatest($__interval_ms, 60000) * interval '1 millisecond', m.bucket) AS time,\n       s.sensor_id AS metric,\n       sum(m.sum) / sum(m.count) AS value\nFROM readings_1m m\nJOIN series s USING (series_id)\nWHERE s.device_id = 'sigen_inverter'\n  AND s.sensor_id IN ('pv1_voltage_v', 'pv2_voltage_v', 'pv3_voltage_v', 'pv4_voltage_v')\n  AND $__timeFilter(m.bucket)\nGROUP BY 1, 2\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "volt",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "insertNulls": 180000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv1_voltage_v"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "String 1"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv2_voltage_v"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "String 2"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv3_voltage_v"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "String 3"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv4_voltage_v"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "String 4"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Lifetime energy counters",
+      "description": "The inverter's lifetime totals, read once a minute.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "telemetry"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 8
+      },
+      "interval": "1m",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "telemetry"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time_bucket(greatest($__interval_ms, 60000) * interval '1 millisecond', m.bucket) AS time,\n       s.sensor_id AS metric,\n       max(m.max) / 1000 AS value\nFROM readings_1m m\nJOIN series s USING (series_id)\nWHERE s.device_id = 'sigen_inverter'\n  AND s.sensor_id IN ('pv_energy_total_wh', 'load_energy_total_wh', 'grid_import_energy_total_wh', 'grid_export_energy_total_wh', 'battery_charge_energy_total_wh', 'battery_discharge_energy_total_wh')\n  AND $__timeFilter(m.bucket)\nGROUP BY 1, 2\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatth",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "insertNulls": 180000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv_energy_total_wh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "PV"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "load_energy_total_wh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Load"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "grid_import_energy_total_wh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Grid import"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "grid_export_energy_total_wh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Grid export"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "battery_charge_energy_total_wh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Battery charge"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "battery_discharge_energy_total_wh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Battery discharge"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  }
+}
