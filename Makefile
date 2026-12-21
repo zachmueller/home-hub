@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
+.PHONY: archive-sync help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -38,6 +38,14 @@ image: ## Build the router image (which also holds the migrate tool)
 
 export-mapping: ## Write the inverter's rename table to devices/sigen-core/fields.json
 	$(CARGO) run --quiet -p sigen-core --bin export-mapping > devices/sigen-core/fields.json
+
+# --- The old logger's archive ------------------------------------------------
+
+# Date prefixes in the archive's file names (Pi local time), or `manifests`.
+DAYS ?=
+
+archive-sync: .env ## Copy days of the old S3 archive to ../data/sigen-archive (DAYS="20261018 202611")
+	tools/sigen-archive/sync.sh $(DAYS)
 
 # --- Broker access rules -----------------------------------------------------
 
