@@ -6,6 +6,7 @@ use std::ptr::NonNull;
 
 use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::mqtt::client::EspMqttClient;
+use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys::{self, EspError, esp};
 
 /// Free heap in bytes, internal RAM and PSRAM together.
@@ -21,6 +22,30 @@ pub fn ethernet_mac() -> Result<[u8; 6], EspError> {
     // SAFETY: `mac` is the 6 bytes the call writes.
     esp!(unsafe { sys::esp_read_mac(mac.as_mut_ptr(), sys::esp_mac_type_t_ESP_MAC_ETH) })?;
     Ok(mac)
+}
+
+/// The flash mailbox: the first sector of the `spare` partition, where
+/// `scripts/provision` writes a provisioning record over USB.
+pub struct Mailbox(EspPartition);
+
+impl Mailbox {
+    /// The `spare` partition, if the flashed table has it.
+    pub fn open() -> Result<Option<Self>, EspError> {
+        // SAFETY: `EspPartition::new` is unsafe because two handles on one
+        // partition could write it at once. This is the only handle on
+        // `spare`, opened once at boot, before any other task runs.
+        Ok(unsafe { EspPartition::new("spare") }?.map(Self))
+    }
+
+    /// Reads the start of the sector into `buf`.
+    pub fn read(&mut self, buf: &mut [u8]) -> Result<(), EspError> {
+        self.0.read(0, buf)
+    }
+
+    /// Erases the sector, which leaves it `0xFF`: no record.
+    pub fn erase(&mut self) -> Result<(), EspError> {
+        self.0.erase(0, device_provision::SECTOR)
+    }
 }
 
 /// A zeroed allocation in PSRAM, for the ring buffer. It's never freed in

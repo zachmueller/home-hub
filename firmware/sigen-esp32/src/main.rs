@@ -25,6 +25,7 @@ mod config;
 mod mqtt;
 mod net;
 mod ota;
+mod provision;
 mod scanner;
 mod store;
 mod sys;
@@ -153,13 +154,23 @@ fn run() -> anyhow::Result<()> {
     )?;
     let mut watchdog = twdt.watch_current_task()?;
 
-    let store = NvsStore::open(EspDefaultNvsPartition::take()?)?;
+    // NVS is encrypted (sdkconfig.defaults). On a board's very first boot,
+    // opening it burns the HMAC key into eFuse key block 5 (decision 58).
+    let mut store = NvsStore::open(EspDefaultNvsPartition::take()?)?;
+    // A provisioning record in the mailbox goes into NVS before anything
+    // reads it, so new settings apply from this boot.
+    provision::apply(&mut store);
+    // Read once, and kept: `esp-mqtt` holds on to the pointers.
+    let credential: Option<&'static store::Credential> = store.credential().map(|c| &*Box::leak(Box::new(c)));
+    if credential.is_none() {
+        log::error!("no client certificate in NVS, so MQTT can't log in: provision the board (README.md)");
+    }
     let eth = net::start(peripherals.spi2, peripherals.pins, sysloop)?;
     let own_address = OwnAddress::default();
     let clock = EspClock::start(build.sntp_server, boot)?;
     let ota = Ota::open()?;
     let (events_tx, events) = mpsc::channel();
-    let (mqtt, control) = EspMqtt::start(&build, events_tx)?;
+    let (mqtt, control) = EspMqtt::start(&build, credential, events_tx)?;
     let buffer = PsramBuffer::new(BUFFER_BYTES).context("no room in PSRAM for the ring buffer")?;
 
     let modbus_host = store.modbus_host();

@@ -30,6 +30,7 @@ opt-level = "z"
 
 [dependencies]
 anyhow = "1"
+device-provision = { path = "../../devices/device-provision" }
 esp-idf-svc = "0.54"
 log = "0.4"
 sha2 = "0.10"

@@ -1371,3 +1371,49 @@ writes and shows records, and `firmware/sigen-esp32/scripts/provision`
   needs. It writes the record at `spare`'s offset, read from
   `partitions.csv`, with `espflash write-bin`. `--out` writes a file instead,
   which the test uses: no board, and no `espflash`.
+
+## 64. The firmware's MQTT over TLS, and its credential in encrypted NVS (security step 7)
+
+- **`mqtts://<SIGEN_MQTT_HOST>:8883`**, trusting only the hub's CA, which is
+  compiled in from `SIGEN_MQTT_CA_FILE` (`build.rs` adds the NUL mbedTLS
+  wants; without it the image gets a placeholder that verifies nothing).
+  The host stays the hub's reserved IP. esp-tls passes it to
+  `mbedtls_ssl_set_hostname`, and mbedTLS 3.6.6 matches it against the
+  certificate's `iPAddress` SANs. `skip_cert_common_name_check` is off.
+- **No password, and no username.** The client certificate and key come from
+  NVS (`tls_cert`, `tls_key`), read once at boot and kept for the life of
+  the firmware, because `esp-mqtt` keeps pointers to them rather than
+  copies. A board that hasn't been provisioned starts MQTT without them, and
+  the broker refuses every attempt, so it runs as during a broker outage.
+- **The image holds nothing that logs in.** What's compiled in is the
+  broker's address, the CA certificate, the firmware folder, the Modbus
+  default and the SNTP server. rustc's dep-info under `target/` records only
+  those now.
+- **NVS is encrypted, HMAC scheme, eFuse key block 5** (answer 15). The
+  build was checked: the generated `sdkconfig` has `CONFIG_NVS_ENCRYPTION`,
+  `CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC` and
+  `CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=5`, and the ELF links
+  `nvs_sec_provider`'s HMAC scheme and its registration
+  (`generate_keys_hmac`, `nvs_flash_secure_init`). Whether the burn and
+  `nvs_flash_init()` work is a bench check.
+- **The mailbox is applied before anything reads NVS** (`provision.rs`), so
+  a new Modbus host or sample rate takes effect on that boot. Its sector is
+  erased only once every value has been written and read back. A record
+  that fails its checks is erased at once, since it may hold a key and
+  can't be used.
+- **Certificate dates aren't checked** (answer 13):
+  `CONFIG_MBEDTLS_HAVE_TIME_DATE` stays off, now stated in
+  `sdkconfig.defaults`. MQTT still connects before SNTP syncs, and decision
+  36 is unchanged.
+- **mbedTLS keeps ESP-IDF's defaults**: TLS 1.2, 16KB in and 4KB out,
+  allocated from internal RAM. A handshake's peak is a few tens of KB, and
+  `free_heap_bytes` shows it on the bench. PSRAM stays the ring buffer's.
+- **The watchdog arithmetic (decision 53) with TLS.** `esp-mqtt` holds its
+  lock through its whole connect pass (TCP, TLS handshake, `CONNECT`), but
+  the connection flag is down then, and everything in the main loop that
+  takes the lock checks the flag first, so the handshake never blocks the
+  main loop. What TLS adds is one network timeout per wait for the lock: in
+  a connected pass, a receive that finds part of a TLS record blocks until
+  the rest arrives. So `worst_publish` goes from 10s to 12s, and the slowest
+  pass from about 275s to about 283s, still under the 300s watchdog. The
+  start-up check that compares them uses the new figure.

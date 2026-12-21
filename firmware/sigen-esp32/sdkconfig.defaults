@@ -2,8 +2,9 @@
 # PSRAM, 16MB flash, W5500 Ethernet over SPI).
 #
 # Settings marked [bootloader] are built into the bootloader, which is only
-# ever flashed over USB, so they must be right on the first flash. The rest
-# can change in any OTA update.
+# ever flashed over USB, so they must be right on the first flash. Settings
+# marked [eFuse] burn eFuses, which can never be undone. The rest can change
+# in any OTA update.
 
 # --- Rust std ----------------------------------------------------------------
 # The main loop runs the engine (JSON encoding, the Modbus client), so it gets
@@ -21,6 +22,30 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 # A new image boots "pending verify", and the bootloader reverts it on the
 # next reset unless it marked itself valid (src/ota.rs).
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# --- NVS encryption [eFuse] ----------------------------------------------------
+# NVS holds the device's client certificate and key (src/store.rs), so it's
+# encrypted, with keys derived from an HMAC key in eFuse (decision 58). No
+# flash encryption and no nvs_keys partition are needed for it.
+#
+# THIS BURNS AN EFUSE. On the first boot of the first image built with it,
+# nvs_flash_init() finds eFuse key block 5 empty, writes 256 random bits into
+# it with purpose HMAC_UP, and read- and write-protects it. It happens on
+# every board this firmware ever runs on, the spare dev board included, and
+# can't be undone. Nobody ever knows the key. It rules out key block 5 for
+# anything else, and reading NVS from a computer. It doesn't stop plaintext
+# USB flashing, flash encryption or secure boot later.
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y
+CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=5
+
+# --- TLS ---------------------------------------------------------------------
+# MQTT is TLS with a client certificate (src/mqtt.rs). mbedTLS doesn't check
+# certificates' dates, ESP-IDF's default, kept on purpose (decision 57): an
+# expired certificate, or a clock that never syncs, can't keep the device off
+# the broker and so out of reach of an OTA fix. TLS 1.2, and mbedTLS's
+# buffers in internal RAM (the defaults): PSRAM is the ring buffer's.
+# CONFIG_MBEDTLS_HAVE_TIME_DATE is not set
 
 # --- PSRAM -------------------------------------------------------------------
 # The ESP32-S3R8's 8MB is octal SPI. The ring buffer takes about 6MB of it

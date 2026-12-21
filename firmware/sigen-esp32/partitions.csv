@@ -10,13 +10,18 @@
 #   build's image is 1.09MB (17% of a slot), so it can grow 5x.
 # - otadata says which slot boots, and holds rollback's "pending verify"
 #   state.
-# - nvs holds the configured Modbus host, the saved inverter serial and the
-#   sample rate (src/store.rs). It's 84KB, against ESP-IDF's default 24KB,
-#   so its wear levelling has room, and it fills the space up to the first
-#   app slot's 64KB boundary.
+# - nvs holds the device's client certificate and key, the configured Modbus
+#   host, the saved inverter serial and the sample rate (src/store.rs),
+#   encrypted with keys derived from an HMAC key in eFuse, so it needs no
+#   nvs_keys partition. It's 84KB, against ESP-IDF's default 24KB, so its
+#   wear levelling has room, and it fills the space up to the first app
+#   slot's 64KB boundary.
 # - coredump is where a panic or watchdog reset leaves its core dump.
-# - spare is reserved and unused, so a later firmware can use it (a log or a
-#   buffer that survives reboots, say) without a new table. Its subtype is
+# - spare's first 4KB sector is the provisioning mailbox: a record written
+#   over USB that the firmware moves into NVS at boot, then erases
+#   (src/provision.rs). The rest is reserved and unused, so a later firmware
+#   can use it (a log or a buffer that survives reboots, say) without a new
+#   table. Its subtype is
 #   `undefined` (0x06), ESP-IDF's for a data partition of no set use, which
 #   a firmware finds by its label. (espflash refuses other unnamed data
 #   subtypes, such as 0x40.)

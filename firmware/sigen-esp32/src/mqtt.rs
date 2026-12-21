@@ -24,7 +24,13 @@
 //!   as `sigen-sim` does.
 //! - **Incoming messages keep their retain flag** (see
 //!   [`crate::sys::on_mqtt_data`]), so the engine can drop retained commands.
-//! - **The client ID and login are the device ID**, `sigen_inverter`.
+//! - **TLS, with a client certificate** (decision 58): `mqtts://` to the
+//!   hub's reserved IP, which the broker's certificate names, trusting only
+//!   the hub's CA, compiled in. The device's certificate and key come from
+//!   NVS, and the certificate's common name, `sigen_inverter`, is the login.
+//!   There's no password. Certificate dates aren't checked (decision 57), so
+//!   it connects at boot, before SNTP has synced, as it always did.
+//! - **The client ID is the device ID**, `sigen_inverter`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -36,12 +42,14 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::mqtt::client::{
     EspMqttClient, EventPayload, LwtConfiguration, MqttClientConfiguration, QoS,
 };
+use esp_idf_svc::tls::X509;
 use sigen_core::engine::Engine;
 use sigen_core::io::{Mqtt, PublishError};
 use telemetry_spec::{DeviceId, Topic};
 
 use crate::EspBoard;
 use crate::config::Build;
+use crate::store::Credential;
 use crate::sys::{self, Incoming};
 
 /// How long a publish waits for the broker's ack.
@@ -51,11 +59,17 @@ pub const ACK_TIMEOUT: Duration = Duration::from_secs(2);
 pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The longest a publish can block the main loop: waiting for the client's
-/// task to let go of its lock (one pass of it can resend a queued message,
-/// retransmit an unacked one and send a ping, each up to the network
-/// timeout), then the write, then the wait for the ack.
+/// task to let go of its lock, then the write, then the wait for the ack.
+///
+/// One pass of the client's task can resend a queued message, retransmit an
+/// unacked one and send a ping, each up to the network timeout. Over TLS it
+/// can also block on a read: a receive that finds part of a TLS record
+/// waits for the rest, up to the network timeout, where plain TCP returned
+/// at once. The TLS handshake doesn't count: it's in the connect pass, when
+/// the connection flag is down, so nothing in the main loop waits for the
+/// lock then (decision 64).
 pub fn worst_publish() -> Duration {
-    NETWORK_TIMEOUT * 3 + NETWORK_TIMEOUT + ACK_TIMEOUT
+    NETWORK_TIMEOUT * 4 + NETWORK_TIMEOUT + ACK_TIMEOUT
 }
 
 /// The most the client's outbox holds, in bytes: a few messages.
@@ -97,14 +111,30 @@ pub struct MqttControl {
 impl EspMqtt {
     /// Starts the client. Events go to `events`. It connects in the
     /// background, and keeps reconnecting every few seconds after a loss.
-    pub fn start(build: &Build, events: Sender<MqttEvent>) -> anyhow::Result<(Self, MqttControl)> {
+    ///
+    /// `esp-mqtt` keeps pointers to the certificates rather than copying
+    /// them, so they live as long as the firmware. With no credential (a
+    /// board that hasn't been provisioned) it still starts, and the broker
+    /// refuses every attempt, so the firmware runs as it does while the
+    /// broker is down.
+    pub fn start(
+        build: &Build,
+        credential: Option<&'static Credential>,
+        events: Sender<MqttEvent>,
+    ) -> anyhow::Result<(Self, MqttControl)> {
         let device = sigen_core::DEVICE_ID;
         let availability = availability_topic();
         let will = Engine::<EspBoard>::last_will_payload();
         let conf = MqttClientConfiguration {
             client_id: Some(device),
-            username: Some(device),
-            password: Some(build.mqtt_password),
+            // The certificate is the login.
+            username: None,
+            password: None,
+            server_certificate: Some(X509::pem_until_nul(build.mqtt_ca)),
+            client_certificate: credential.map(|c| X509::pem_until_nul(&c.cert)),
+            private_key: credential.map(|c| X509::pem_until_nul(&c.key)),
+            // The broker's certificate must name the host connected to.
+            skip_cert_common_name_check: false,
             keep_alive_interval: Some(Duration::from_secs(15)),
             reconnect_timeout: Some(Duration::from_secs(5)),
             network_timeout: NETWORK_TIMEOUT,
