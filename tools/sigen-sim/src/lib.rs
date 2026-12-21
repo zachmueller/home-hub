@@ -22,6 +22,7 @@ pub mod mqtt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -70,6 +71,7 @@ pub struct SimConfig {
 pub struct Sim {
     engine: Engine<SimBoard>,
     events: Receiver<MqttEvent>,
+    status: Arc<Mutex<Status>>,
 }
 
 impl Sim {
@@ -95,8 +97,10 @@ impl Sim {
             system: SimSystem,
             buffer: vec![0; config.buffer_bytes],
         };
+        let engine = Engine::new(core, parts);
         Ok(Self {
-            engine: Engine::new(core, parts),
+            status: Arc::new(Mutex::new(engine.status())),
+            engine,
             events,
         })
     }
@@ -106,10 +110,19 @@ impl Sim {
         self.engine.status()
     }
 
+    /// The engine's status, kept up to date by [`Sim::run`], for another
+    /// thread to watch.
+    pub fn status_handle(&self) -> Arc<Mutex<Status>> {
+        Arc::clone(&self.status)
+    }
+
     /// Runs until `stop` is set, checking it at least every 100ms.
     pub fn run(&mut self, stop: &AtomicBool) {
         while !stop.load(Ordering::Relaxed) {
             let wait = self.engine.step().min(100);
+            if let Ok(mut status) = self.status.lock() {
+                *status = self.engine.status();
+            }
             match self.events.recv_timeout(Duration::from_millis(wait)) {
                 Ok(event) => {
                     self.handle(event);

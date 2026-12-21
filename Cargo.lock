@@ -857,11 +857,15 @@ dependencies = [
  "env_logger",
  "fake-modbus",
  "log",
+ "router",
  "rumqttc",
  "serde_json",
  "sigen-archive",
  "sigen-core",
  "telemetry-spec",
+ "tokio",
+ "tokio-postgres",
+ "tokio-util",
 ]
 
 [[package]]

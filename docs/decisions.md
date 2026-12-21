@@ -772,3 +772,37 @@ will: `step()`, wait, pass MQTT events in.
   is a fixed 4MiB, and `reset_reason` is `sim_start`. The "SNTP sync" can
   be held back with `--sntp-delay-s` to watch the gate.
 - `make fake-modbus` and `make sim` run the two against the dev broker.
+
+## 42. The end-to-end bench test (WP6)
+
+`make bench` runs `tools/sigen-sim/tests/bench.rs` against the dev stack:
+two `fake-modbus` servers replaying a sunny morning (A is the inverter, B
+the same serial "at a new address"), `sigen-sim` polling A, the router
+in-process with the Pi's `deploy/router.toml`, TimescaleDB, and Home
+Assistant with the Pi's alerts. It's `#[ignore]`d, and takes
+`BENCH_MINUTES` (default 60).
+
+- **The dev Home Assistant now has the Pi's configuration.**
+  `dev/homeassistant/Dockerfile` copies `deploy/homeassistant` into the
+  image, with no volume, so every new container starts from the repo's
+  config, unonboarded. `dev/ha-setup.sh` onboards it and adds the MQTT
+  integration through the API, and keeps the throwaway login and a refresh
+  token in `../data/dev-ha/`. The bench uses the router's real routes and
+  Discovery, so the automations it checks are the ones the Pi runs.
+- **What it checks, in order:** data at 1Hz in the database and in Home
+  Assistant; a 60s Mosquitto stop, after which the buffered backlog is
+  replayed and every second is stored; a stall of A (with B stalled too),
+  which starts degraded mode within 10s, cuts A's traffic to a probe every
+  30s, shows 60 `modbus_dead_ticks` a minute and fires
+  `sigen_inverter_no_fresh_data`, after which no energy counter has gone
+  backwards; then A stalling for good while B answers, until rediscovery
+  adopts B, `modbus_host` changes and `sigen_inverter_address_changed`
+  fires; then steady running to the end, with nothing in
+  `rejected_messages` and no counter drop over the whole run.
+- **Not checked by the bench:** that replayed data isn't shown in Home
+  Assistant as current. The router's own tests cover that (decision 19),
+  and Home Assistant keeps no sample times to check it against.
+- **Rediscovery takes up to 10 minutes** to adopt the new address in the
+  bench, because the first sweep (120s into the stall) found nothing and
+  the note allows one sweep every 10 minutes. On the real device an outage
+  that starts with the address change is adopted about 2 minutes in.

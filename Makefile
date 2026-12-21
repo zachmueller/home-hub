@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
+.PHONY: bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -64,6 +64,11 @@ fake-modbus: ## Run the fake inverter on 127.0.0.1:15020 (FAKE_ARGS says what it
 
 sim: .env ## Run the simulated firmware against fake-modbus and the dev broker (SIM_ARGS for options)
 	$(WITH_ENV) $(CARGO) run --quiet -p sigen-sim -- $(SIM_ARGS)
+
+bench: ## The end-to-end bench test, BENCH_MINUTES long (default 60). Needs Docker and 20261018 synced
+	$(MAKE) dev-up-ha
+	dev/ha-setup.sh
+	$(WITH_ENV) $(CARGO) test -p sigen-sim --test bench -- --ignored --nocapture
 
 # --- Broker access rules -----------------------------------------------------
 

@@ -20,4 +20,10 @@ telemetry-spec = { path = "../../telemetry-spec" }
 
 [dev-dependencies]
 fake-modbus = { path = "../fake-modbus" }
+# The bench test (tests/bench.rs) runs the router in-process and checks the
+# database.
+router = { path = "../../router" }
 sigen-archive = { path = "../sigen-archive" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tokio-postgres = "0.7"
+tokio-util = "0.7"

@@ -107,14 +107,18 @@ services:
       timescaledb:
         condition: service_healthy
 
-  # Optional, to check MQTT Discovery: `make dev-up-ha`.
+  # Optional, to check MQTT Discovery and the alerts: `make dev-up-ha`, then
+  # dev/ha-setup.sh. It has the Pi's configuration (see
+  # homeassistant/Dockerfile) and no volume, so every new container starts
+  # fresh from the repo's config.
   homeassistant:
-    image: ghcr.io/home-assistant/home-assistant:2026.12.3
+    build:
+      context: ..
+      dockerfile: dev/homeassistant/Dockerfile
+    image: home-hub-dev/homeassistant
     profiles: ["ha"]
     ports:
       - "127.0.0.1:${HA_PORT:?set in .env}:8123"
-    volumes:
-      - homeassistant-config:/config
     depends_on:
       mosquitto:
         condition: service_healthy
@@ -123,4 +127,3 @@ volumes:
   timescaledb-data:
   mosquitto-data:
   grafana-data:
-  homeassistant-config:
