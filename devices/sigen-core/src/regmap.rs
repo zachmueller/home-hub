@@ -266,11 +266,11 @@ mod tests {
     fn text_is_trimmed_like_lib_py() {
         let model = by_key("inverter_model_type").unwrap();
         assert_eq!(model.dtype, Dtype::Text);
-        let mut bytes = b"  SigenStor EC  ".to_vec();
+        let mut bytes = b"  TEST MODEL  ".to_vec();
         bytes.resize(30, 0);
         assert_eq!(
             raw("inverter_model_type", &bytes),
-            Some(Raw::Text("SigenStor EC".to_owned()))
+            Some(Raw::Text("TEST MODEL".to_owned()))
         );
         assert_eq!(
             raw("inverter_model_type", b"AB\xC3\x00"),
