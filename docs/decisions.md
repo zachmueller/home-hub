@@ -862,3 +862,24 @@ sum(count)`, so a month stays a few hundred points a series.
   same UID, or the dashboard's data source changed on import.
 - Every panel's query was run through Grafana's API against the imported
   history and returns data. Nothing checked how the panels look.
+
+## 45. Imported history joins the live series (answers open question 9)
+
+Zach chose the suggested default on 2026-12-21. The store note asks for
+imported fields to be registered as `source = 'legacy'` series of their
+own, but `series` is unique on `(device_id, sensor_id)`, so imported
+history can't be both the live series and a separate one. So:
+
+- **`history-import` writes into `sigen_inverter`'s series**, and each
+  sensor's history runs straight through the cutover. Grafana and any
+  other query need no changes.
+- **The `--before` cutover keeps the two eras apart in time.** Every row
+  before it is from the old logger, and every row after it from the
+  ESP32.
+- **`source = 'legacy'` only marks a series the import creates.** On the
+  hub the import runs after V1, so the published fields already exist as
+  `live`. In the dev database the import ran first, so there they're
+  marked `legacy`.
+
+`--device-id` still imports under another ID, should a separate copy ever
+be wanted. No schema change was needed.

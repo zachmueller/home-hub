@@ -29,7 +29,7 @@ password in place of every `change-me`. These are throwaway dev passwords.
 | TimescaleDB | `127.0.0.1:$PG_PORT`, database `$PG_DATABASE` | `router` and `analyst`, with `PG_ROUTER_PASSWORD` and `PG_ANALYST_PASSWORD`. The owner (`PG_OWNER_USER`) is only for migrations |
 | Mosquitto | `127.0.0.1:$MQTT_PORT` | `router`, `homeassistant`, `admin`, and each name in `MQTT_DEV_DEVICES` (they share `MQTT_DEVICE_PASSWORD`) |
 | Grafana | `http://127.0.0.1:$GRAFANA_PORT` | `admin` with `GRAFANA_ADMIN_PASSWORD`. The `Telemetry` data source is already set up, as `analyst` |
-| Home Assistant | `http://127.0.0.1:$HA_PORT` | Create a user on first visit |
+| Home Assistant | `http://127.0.0.1:$HA_PORT` | `dev`, with the password `dev/ha-setup.sh` writes to `../data/dev-ha/auth.json` |
 
 Every port is published on `127.0.0.1` only, and the defaults are unusual
 ports so they don't clash with a Postgres or Grafana you already run.
@@ -45,10 +45,27 @@ ports so they don't clash with a Postgres or Grafana you already run.
 - **`mosquitto/acl_file` is written by hand** from the access rules table. The
   Pi's is generated from the router's config.
 - **Grafana is here for convenience.** On the real setup it runs on the Mac
-  and reads the Pi's database over the LAN.
+  and reads the Pi's database over the LAN. The starter dashboard is in
+  `grafana/provisioning/dashboards/`.
+- **Home Assistant has the Pi's configuration and alerts baked in**
+  (`homeassistant/Dockerfile`), and no volume, so a new container starts
+  fresh from the repo.
 
 ## Home Assistant
 
-MQTT can't be configured from a file, so after `make dev-up-ha`: Settings →
-Devices & services → Add integration → MQTT, with broker `mosquitto`, port
-`1883`, username `homeassistant` and `MQTT_HOMEASSISTANT_PASSWORD` from `.env`.
+After `make dev-up-ha`, run `dev/ha-setup.sh`. It does the onboarding and
+adds the MQTT integration (broker `mosquitto`, login `homeassistant`)
+through Home Assistant's API, since MQTT can't be configured from a file.
+It's safe to run again. `dev/ha-setup.sh token` prints an access token for
+the REST API.
+
+## The bench: a fake inverter and the simulated firmware
+
+```sh
+make fake-modbus   # a fake inverter on 127.0.0.1:15020, replaying the archive
+make sim           # the firmware's logic, polling it and publishing as sigen_inverter
+make bench         # the whole end-to-end test, about an hour (BENCH_MINUTES)
+```
+
+`fake-modbus` takes commands on `127.0.0.1:15021`, one a line: `stall`,
+`resume`, `delay <ms>`, `all-ones on|off`, `drop`, `status`.

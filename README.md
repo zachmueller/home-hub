@@ -15,7 +15,9 @@ only ever reads: the firmware has no code path that writes to the inverter.
 ## Status
 
 Early. The pieces below are being built in order. So far: the spec crate, the
-database schema, the local dev stack and the router.
+database schema, the local dev stack, the router, the Pi's deploy config, the
+firmware's logic, and the tools to test it end to end and import the old
+logger's history.
 
 ## Layout
 
@@ -25,7 +27,7 @@ database schema, the local dev stack and the router.
 | `router/` | The ingestion and routing service: MQTT in, TimescaleDB and Home Assistant out |
 | `devices/sigen-core/` | The inverter firmware's logic, with no I/O, so it's tested on a desktop |
 | `firmware/sigen-esp32/` | The ESP32 app. It sits outside the Cargo workspace because it has its own toolchain |
-| `tools/` | `migrate`, `acl-gen`, `fake-modbus`, `sigen-sim`, `history-import` |
+| `tools/` | `migrate`, `acl-gen`, `sigen-archive` (reads the old logger's archive), `fake-modbus` (a fake inverter), `sigen-sim` (the firmware's logic on a desktop) and `history-import` |
 | `db/` | Numbered SQL migrations |
 | `deploy/` | Config for the Pi: Compose, Mosquitto, Postgres, nginx, Home Assistant |
 | `dev/` | A local Compose stack for development |
@@ -42,6 +44,7 @@ make dev-up             # start the local stack and apply migrations
 make test-db            # run the migrations on a fresh container and check the result
 make test-integration   # router tests against the local stack
 make image              # build the router's arm64 image
+make bench              # the end-to-end bench test: fake inverter to Home Assistant (an hour)
 ```
 
 `make help` lists every target. The dev stack is described in
