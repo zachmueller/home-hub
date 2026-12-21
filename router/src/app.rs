@@ -58,14 +58,23 @@ fn now_ms() -> i64 {
     (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
 }
 
-fn mqtt_options(settings: &Settings) -> MqttOptions {
+fn mqtt_options(settings: &Settings) -> Result<MqttOptions> {
     let mut options = MqttOptions::new(
         settings.mqtt_client_id.clone(),
         settings.mqtt_host.clone(),
         settings.mqtt_port,
     );
+    match (&settings.mqtt_tls, &settings.mqtt_password) {
+        // The client certificate is the login: its common name is `router`.
+        (Some(tls), _) => {
+            options.set_transport(tls.transport()?);
+        }
+        (None, Some(password)) => {
+            options.set_credentials(MQTT_LOGIN, password.clone());
+        }
+        (None, None) => anyhow::bail!("no way to log in to the broker"),
+    }
     options
-        .set_credentials(MQTT_LOGIN, settings.mqtt_password.clone())
         // A persistent session: the broker queues QoS 1 messages for this
         // client ID while the router is away.
         .set_clean_session(false)
@@ -80,7 +89,7 @@ fn mqtt_options(settings: &Settings) -> MqttOptions {
             QoS::AtLeastOnce,
             true,
         ));
-    options
+    Ok(options)
 }
 
 fn publish(client: &AsyncClient, message: Outgoing) {
@@ -101,6 +110,8 @@ fn publish(client: &AsyncClient, message: Outgoing) {
 /// arrive while it's down are queued by the broker for its persistent
 /// session.
 pub async fn run(settings: Settings, config: Config, shutdown: CancellationToken) -> Result<()> {
+    // First, so a missing certificate stops start-up before anything runs.
+    let options = mqtt_options(&settings)?;
     let config = Arc::new(config);
     let shared = Arc::new(Shared::new(
         settings.buffer_max_bytes,
@@ -125,7 +136,7 @@ pub async fn run(settings: Settings, config: Config, shutdown: CancellationToken
     let writer_task =
         tokio::spawn(writer.run(settings.flush_interval, stats_rx, writer_stop.clone()));
 
-    let (client, eventloop) = AsyncClient::new(mqtt_options(&settings), REQUEST_QUEUE);
+    let (client, eventloop) = AsyncClient::new(options, REQUEST_QUEUE);
 
     let health_task = tokio::spawn(publish_health(
         client.clone(),

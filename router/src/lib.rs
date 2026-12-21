@@ -19,4 +19,5 @@ pub mod rejected;
 pub mod series;
 pub mod settings;
 pub mod state;
+pub mod tls;
 pub mod writer;

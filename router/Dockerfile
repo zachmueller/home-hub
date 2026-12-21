@@ -23,7 +23,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && cp target/release/router target/release/migrate /usr/local/bin/
 
 FROM debian:bookworm-slim
-# Neither binary uses TLS, so the base image needs nothing added.
+# TLS is rustls, compiled in, so the base image needs no OpenSSL and no CA
+# bundle: the router trusts only the hub's CA, mounted from the data folder.
 RUN useradd --system --no-create-home --uid 10001 router
 COPY --from=build /usr/local/bin/router /usr/local/bin/migrate /usr/local/bin/
 USER router
