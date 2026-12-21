@@ -6,63 +6,15 @@ it's answered, and record the answer in `decisions.md`.
 
 The first seven were answered on 2026-12-21 (decision 18), the eighth on
 2026-12-21 too (decision 37), the ninth on 2026-12-21 as well (decision 45),
-and the tenth on 2026-12-22 (decision 56).
+the tenth on 2026-12-22 (decision 56), and the eleventh, twelfth, thirteenth
+and seventeenth on 2026-12-22 (decision 57).
 
-Questions 11 to 17 come from the credential and TLS work in `security.md`,
+Questions 11 to 19 come from the credential and TLS work in `security.md`,
 which isn't a work package in the build plan. Each one blocks the step of
-that plan named in it. They're in dependency order.
-
-## 11. Does port 1883 stay open in any form?
-
-Blocks steps 3–5 (the dev stack, the ACL tests, `deploy/`).
-
-- **A. Close it.** Mosquitto has only the TLS listener (8883), on the LAN
-  address and the Compose network, and every client uses TLS: the router,
-  Home Assistant, the ESP32, `admin`.
-- B. Keep 1883 on the Compose network only (not published), for the router.
-  The LAN gets 8883 only. The router's link never leaves the Pi anyway.
-- C. Keep 1883 on the LAN as well, for a transition.
-
-**Suggested: A.** One path, tested end to end, and no plain listener for a
-misconfigured client to fall back to. B saves the router a TLS client but
-leaves a plain listener that every container on the Compose network can
-reach. C has nothing to transition from, since nothing is deployed.
-
-## 12. Certificate lifetimes, and how they rotate
-
-Blocks step 2 (`make-certs`).
-
-- **A. The CA for 20 years and the server certificate for 5, with a Home
-  Assistant alert 60 days before the server certificate expires.** The CA key
-  lives in 1Password (`tls-ca`) and never on the Pi.
-- B. The CA for 20 years and the server certificate for 2, with the same
-  alert.
-- C. Both for 20 years, with no planned rotation.
-
-**Suggested: A.** Clients trust the CA, so reissuing the server certificate
-touches no device: `make-certs server`, `prepare-data-dir`, restart
-Mosquitto. An expired server certificate stops the router and Home Assistant
-(both check dates), so the alert matters more than the length. Five years is
-long enough to be rare, and short enough that the procedure still exists when
-it's needed. The server key sits on the Pi, which holds everything else
-anyway, so a shorter life buys little. Rotating the CA itself goes by OTA
-(`security.md`, section 1).
-
-## 13. Does the ESP32 check certificate dates?
-
-Blocks step 7 (the firmware). Touches OTA and decision 36.
-
-- **A. No.** `CONFIG_MBEDTLS_HAVE_TIME_DATE` stays off (ESP-IDF's default).
-  The device checks the CA signature and the IP in the SAN, not the dates.
-  MQTT connects at boot as it does now, and decision 36 is unchanged.
-- B. Yes, and MQTT connects only after SNTP has synced. `online` then goes out
-  after the gate opens, which changes decision 36.
-
-**Suggested: A.** With B, an expired server certificate, or an internet
-outage at boot (the SNTP server is `pool.ntp.org`), keeps the device off the
-broker, and so out of reach of an OTA fix, which leaves USB. What A gives up:
-a leaked server key stays usable against the device after its certificate
-expires. The answer to that is a new CA, sent by OTA.
+that document's "Order of the work" named in it. They're in dependency
+order. Since answer 17 chose client certificates, the device's credential is
+its key and certificate rather than a password: read "the password" in 14–16
+as "the device's credential".
 
 ## 14. Flash encryption and secure boot
 
@@ -108,14 +60,14 @@ but adds a secret to keep and a manual eFuse command that's easy to get
 wrong. C still fixes the main leak (the password in images on the LAN), and
 stays the fallback if a bench test of A goes badly.
 
-## 16. How does the password get into NVS?
+## 16. How does the device's credential get into NVS?
 
 Blocks step 7 and the first flash. Touches the flash layout (the meaning of
 `spare`, not the table).
 
 - **A. A mailbox in the first 4KB of `spare`.** `make firmware-provision`
-  writes a checksummed record (`mqtt_password`, and optionally `modbus_host`
-  and `sample_period`) with `espflash write-bin`. On the next boot the
+  writes a checksummed record (the device's key and certificate, and
+  optionally `modbus_host` and `sample_period`) with `espflash write-bin`. On the next boot the
   firmware copies it into NVS and erases the sector.
 - B. The USB serial console: the firmware reads `set <key> <value>` lines.
   The console has to be on the USB port the board exposes (to be checked on
@@ -127,22 +79,59 @@ Blocks step 7 and the first flash. Touches the flash layout (the meaning of
 and doesn't depend on which USB port the console is on. The plaintext is in
 flash only until the next boot. Rotation is the same command and a reset.
 
-## 17. Which of the evaluated items should be done now?
+## 18. With client certificates, how do the services log in?
 
-Blocks step 6, and the scope of step 7. Choose any.
+Blocks steps 2–5 (`make-certs`, the dev stack, the ACL tests, `deploy/`).
+Comes from answer 17 (mTLS). Mosquitto 2.0 has no "optional" client
+certificate: on a listener with `require_certificate true`, every client
+must present one.
 
-- **TLS for Postgres's LAN listener**, for `analyst` from the Mac:
-  `hostssl`, a certificate from the same CA, and `verify-full` in Grafana.
-- **Signed OTA images**: RSA-3072, checked by the app on update. No eFuses,
-  no bootloader change, and it can start in any later OTA.
-- **HTTPS on the firmware server**: nginx TLS, `esp_https_ota`, and `https://`
-  in `check_ota_url` and `FIRMWARE_BASE_URL`.
-- **Client certificates (mTLS)** instead of device passwords.
+- **A. Every client gets a certificate: the router, Home Assistant, `admin`
+  and each device.** One listener (8883), `require_certificate true`,
+  `use_identity_as_username true` (the certificate's CN is the login, and the
+  ACL's `%u` patterns work unchanged). No `password_file`, and no MQTT
+  passwords at all. `make-certs client <login>` issues them, and refuses a
+  login that isn't in `acl-gen --logins`. Home Assistant takes its
+  certificate and key in its MQTT UI.
+- B. Two listeners with `per_listener_settings true`: 8883 with certificates,
+  for devices; 8884 with passwords, for the router, Home Assistant and
+  `admin`. Both on the LAN address, since HA and `admin` connect to it.
+- C. Devices present a certificate **and** a password (`require_certificate
+  true`, `use_identity_as_username false`), and services do the same.
 
-**Suggested: Postgres TLS only.** It's the one remaining link that carries
-real data over the LAN in clear, and it's cheap once the CA exists. Signed
-images are worth doing after the bench, when `espflash`'s output has been
-shown to sign and verify. HTTPS adds little, since the image will hold no
-secret and its SHA-256 now arrives over TLS. mTLS gives the same protection
-as a password inside TLS here, and a device certificate's expiry could lock
-the device out.
+**Suggested: A.** One listener and one way to log in, so there's one path
+to test. The `password_file` and `make-password-file` go, and 1Password
+holds only the CA key (and the OTA signing key). B keeps the password
+tooling but has two listeners, each with its own auth, on the LAN. C isn't
+"instead of passwords". What A costs: the broker checks client certificates'
+dates, so each one's expiry is an outage for that client (question 19), and
+Home Assistant has one more UI step (upload a certificate and key).
+
+## 19. Device certificates: where the key is made, how long it lasts, and revocation
+
+Blocks steps 2 and 7. Touches OTA (an expired device certificate keeps the
+device off the broker, so out of reach of OTA) and the flash layout (what
+the provisioning mailbox carries).
+
+- **A. The key is made on the Mac by `make-certs client`, delivered by the
+  provisioning mailbox (question 16) into encrypted NVS, and not kept
+  anywhere else.** Replacing it means issuing a new one. Client certificates
+  last 20 years (the CA's life). Revocation is a CRL that Mosquitto reads
+  (`crlfile`), made with a 20-year `nextUpdate`, since OpenSSL refuses every
+  client once a CRL is out of date.
+- B. As A, but client certificates last 5 years, with the Home Assistant
+  expiry alert covering them too.
+- C. The key is made on the device. It prints a certificate request on its
+  USB console, the Mac signs it, and the certificate goes back through the
+  mailbox. The key never leaves the board. Needs the console on the board's
+  USB port (a bench check), and two USB steps.
+
+**Suggested: A.** An expired device certificate needs USB to fix, so its
+life should outlast the board. The key passes through a 0600 temp file on
+the Mac once. That's the same exposure the password had, and much less than
+being in every image. C is stronger, but its gain is only against a
+compromised Mac, which holds the CA key anyway. The S3's Digital Signature
+peripheral, which keeps the key unreadable even to the firmware, isn't
+proposed: it burns its own eFuse key block, and needs Espressif's
+provisioning tools.
+

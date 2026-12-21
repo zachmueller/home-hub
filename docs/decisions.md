@@ -1172,3 +1172,28 @@ boots, it marks itself invalid and reboots into the previous image
   held. The previous image then runs, and the update can be sent again.
 - A healthy streak already under way at the deadline is allowed to finish.
 - The 30 minutes is `sigen_core::validate::Rule::give_up_after_ms`.
+
+## 57. Answers to the security questions, first round (2026-12-22)
+
+Zach answered open questions 11, 12, 13 and 17 from `security.md`:
+
+- **11: port 1883 closes.** Mosquitto has only a TLS listener, on 8883, on
+  the LAN address and the Compose network. Every client uses TLS, the router
+  and Home Assistant included. This reverses the hub note's "No TLS":
+  passwords on a flat LAN are readable by any compromised device on it, and
+  the device's password was readable in every OTA image.
+- **12: the CA lasts 20 years, and the broker's certificate 5.** A Home
+  Assistant alert fires 60 days before the server certificate expires. The
+  CA key lives in 1Password and never on the Pi. Reissuing the server
+  certificate touches no device, because clients trust the CA.
+- **13: the ESP32 doesn't check certificate dates.**
+  `CONFIG_MBEDTLS_HAVE_TIME_DATE` stays off, ESP-IDF's default, so MQTT
+  connects at boot as before and decision 36 is unchanged: `online` goes
+  out before the SNTP gate opens. An expired certificate, or no internet to
+  sync the clock, can't keep the device off the broker and out of reach of
+  an OTA fix. The router and Home Assistant do check dates.
+- **17: Postgres TLS for `analyst`, signed OTA images, and client
+  certificates (mTLS) for devices** are in this round. HTTPS on the firmware
+  server isn't: once no secret is in the image, the SHA-256 (which now
+  arrives over TLS) is what matters. Choosing mTLS raised questions 18 and
+  19.

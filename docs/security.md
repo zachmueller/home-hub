@@ -6,9 +6,11 @@ the partition table and every eFuse are still unset. They become fixed at the
 first USB flash, and the [last section](#fixed-at-the-first-flash) lists what
 has to be decided before then.
 
-The open questions this raises are 11 to 17 in `open-questions.md`. Until
+The open questions this raises are 11 to 19 in `open-questions.md`. Until
 they're answered, the design below shows each suggested default, marked
-**(Q<n>)**.
+**(Q<n>)**. Answers so far: decision 57 (11, 12, 13 and 17 as suggested,
+plus signed OTA images and client certificates for devices, which raised
+18 and 19).
 
 ## Threat model
 
