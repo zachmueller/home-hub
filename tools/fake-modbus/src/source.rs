@@ -117,17 +117,17 @@ impl Replay {
         }
     }
 
-    /// The index of the last record at or before `t`.
-    fn latest(&self, t: f64) -> Option<usize> {
+    /// The index of the last record at or before `t`. Before the first
+    /// record, the first one stands in, so a replay started a moment
+    /// before it doesn't open with silence.
+    fn latest(&self, t: f64) -> usize {
         let after = self.records.partition_point(|r| r.host_time_s <= t);
-        after.checked_sub(1)
+        after.saturating_sub(1)
     }
 
     fn answer(&self, index: usize, now: Instant) -> Answer {
         let t = self.archive_time_s(now);
-        let Some(latest) = self.latest(t) else {
-            return Answer::Silence;
-        };
+        let latest = self.latest(t);
         let record = &self.records[latest];
         if !record.has_data() || t - record.host_time_s > self.max_gap_s {
             return Answer::Silence;
@@ -210,6 +210,12 @@ mod tests {
         ));
         // After the end, without looping: silence.
         assert_eq!(at(&replay, block::PLANT_LIVE, 3600.0), Answer::Silence);
+        // Before the first record, the first one stands in.
+        let early = Replay::new(sunny(), Some(t0 - 5.0), 1.0, false);
+        assert!(matches!(
+            at(&early, block::PLANT_LIVE, 0.0),
+            Answer::Data(_)
+        ));
     }
 
     #[test]

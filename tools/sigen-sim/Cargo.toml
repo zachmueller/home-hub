@@ -1,0 +1,23 @@
+[package]
+name = "sigen-sim"
+version = "0.1.0"
+description = "Runs the inverter firmware's logic (sigen-core) on a desktop, with real sockets and a real clock"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
+log = "0.4"
+rumqttc = { version = "0.25", default-features = false }
+serde_json = "1"
+sigen-core = { path = "../../devices/sigen-core" }
+telemetry-spec = { path = "../../telemetry-spec" }
+
+[dev-dependencies]
+fake-modbus = { path = "../fake-modbus" }
+sigen-archive = { path = "../sigen-archive" }

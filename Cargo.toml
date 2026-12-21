@@ -8,6 +8,7 @@ members = [
     "tools/acl-gen",
     "tools/fake-modbus",
     "tools/sigen-archive",
+    "tools/sigen-sim",
     "tools/migrate",
 ]
 # The ESP32 app has its own target and toolchain, so it stays outside the

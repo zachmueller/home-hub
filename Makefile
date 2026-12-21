@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
+.PHONY: fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -53,6 +53,17 @@ golden-fixtures: ## Cut the golden test fixtures again, and decode them with the
 test-golden: ## Check sigen-core against the old decode.py over every synced day (needs the archive)
 	tools/sigen-archive/decode-py.sh days
 	$(CARGO) test -p sigen-archive --test golden -- --ignored
+
+# --- The bench: fake inverter and simulated firmware ---------------------------
+
+FAKE_ARGS ?= replay --archive ../data/sigen-archive --start 2026-10-17T23:00:00Z
+SIM_ARGS ?=
+
+fake-modbus: ## Run the fake inverter on 127.0.0.1:15020 (FAKE_ARGS says what it serves)
+	$(CARGO) run --quiet -p fake-modbus -- $(FAKE_ARGS)
+
+sim: .env ## Run the simulated firmware against fake-modbus and the dev broker (SIM_ARGS for options)
+	$(WITH_ENV) $(CARGO) run --quiet -p sigen-sim -- $(SIM_ARGS)
 
 # --- Broker access rules -----------------------------------------------------
 

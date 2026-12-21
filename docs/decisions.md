@@ -746,3 +746,29 @@ shouldn't carry.
 - **It listens on `127.0.0.1:15020`** by default, with the control port one
   above. `--bind` can name another address, with a warning: the on-device
   bench checks (WP8) need the ESP32 to reach it over the LAN.
+
+## 41. `sigen-sim` (WP6)
+
+`tools/sigen-sim` runs `sigen_core::engine::Engine` on a desktop, through a
+`Board` of real implementations, and drives it the way the ESP32's loop
+will: `step()`, wait, pass MQTT events in.
+
+- **Loopback only.** The configured Modbus endpoint and rediscovery's list
+  must be loopback IP addresses (not names), and the TCP transport refuses
+  anything else before trying, so the simulator can't reach the inverter
+  or the LAN. The `Scanner` returns the configured list and sweeps nothing.
+- **A publish succeeds only when the broker has acked it.** `rumqttc`
+  queues while disconnected, and with a clean session it drops what it was
+  holding when it reconnects, so neither behaviour meets decision 36. The
+  wrapper fails at once while disconnected, and otherwise waits up to 2s
+  for the `PUBACK`. A publish that times out goes into the ring buffer and
+  is replayed, so a broker restart loses nothing: at worst a message whose
+  ack was lost is stored twice, and the unique index drops the second. The
+  outbox (`rumqttc`'s channel and in-flight window) is 4 messages.
+- **The clean session matches the device**: the subscription to
+  `cmd/sigen_inverter/#` is made again after each connect.
+- **The rest:** "NVS" is a JSON file holding the saved serial, the ring
+  buffer is a 6MB `Vec`, OTA is refused with a log line, `free_heap_bytes`
+  is a fixed 4MiB, and `reset_reason` is `sim_start`. The "SNTP sync" can
+  be held back with `--sntp-delay-s` to watch the gate.
+- `make fake-modbus` and `make sim` run the two against the dev broker.
