@@ -560,3 +560,48 @@ The note gives each tier's rate. These are the details it leaves open:
   integer over a power of ten), stored as a varint mantissa, and anything
   else as an `f64`, so every value comes back bit for bit. A 1Hz sample is
   about 60 bytes, under the note's 100-byte budget.
+
+## 35. The resilience state machines and health readings (WP5)
+
+The note gives the timings. These are the details it leaves open:
+
+- **A dead tick is one with blocks due and no data**, including the ticks
+  degraded mode skips. So `modbus_dead_ticks` is 60 a minute during an outage
+  at 1Hz, and shows how much of the minute was lost.
+- **Degraded mode is timed**, not counted: it starts 5s after the last data,
+  whatever the sample rate. The old logger counted 5 dead ticks, which was
+  10s at 0.5Hz.
+- **Probes are on ticks that are multiples of 30**, as in the old logger.
+  Those are always fast ticks, so the probe reads `plant_live`. A probe
+  that gets data ends degraded mode, and its sample is published like any
+  other.
+- **One retry, only on a connection that was open before the tick.** A
+  device that dropped an old connection gets a reconnect and a second read
+  in the same tick, as the old logger did. A connection made this tick isn't
+  retried, and the rest of the tick is skipped, so a dead host costs one
+  timeout per tick, not one per block.
+- **Reconnect backoff** doubles from 1s to 30s, counted from the start of the
+  failed attempt. Measured from the start, the 30s cap can't push a probe
+  past its 30s slot.
+- **The identity block** is read after every connect, on the first tick with
+  fewer than 4 requests, so it never makes a fifth. Recycles and adoptions
+  count as connects, as the note asks ("after every Modbus reconnect").
+- **The saved serial is written once**, from the first identity read that
+  has one, and never overwritten. A different serial on the configured host
+  is still polled: the configured address is the source of truth, as in the
+  old logger, and only rediscovery checks identity.
+- **Rediscovery** runs on a probe tick, at most every 10 minutes, after 120s
+  without data. With no saved serial it doesn't sweep at all, since it
+  couldn't adopt anything, and says so in the log. The adopted address lasts
+  until reboot; NVS is only changed by hand.
+- **Counters are per 60s interval**: `modbus_reconnects` (connects nothing
+  asked for), `modbus_recycles`, `modbus_rediscoveries` and
+  `buffer_samples_dropped`. The recycle and rediscovery counts are extra
+  readings, stored but not routed, so reconnects can be "counted separately
+  from scheduled recycles" as the note says.
+- **Latency is the whole tick's read time** (all its requests), over ticks
+  that got data. The percentiles are nearest-rank, the same as `lib.py`'s
+  `pct`, so the two quote the same p95 for the same data. With no data in
+  the interval the latency readings are left out.
+- **Health goes out in the first tick of each UTC minute**, after the first
+  minute since boot.

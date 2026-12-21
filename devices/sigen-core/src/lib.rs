@@ -18,17 +18,23 @@
 //! | Registers and sample rates (the tiers) | [`publish`] |
 //! | Resilience (compact binary samples) | [`message`] |
 //! | Resilience (the ring buffer) | [`buffer`] |
-//! | Static, and Resilience (device health) | [`sensors`] |
+//! | Static, and Resilience (device health) | [`sensors`], [`health`] |
+//! | Resilience (degraded mode, rediscovery, recycle, backoff) | [`link`], [`rediscover`] |
+//! | (the traits for every clock, socket and storage call) | [`io`] |
 
 #![deny(missing_docs)]
 
 pub mod buffer;
 pub mod fields;
+pub mod health;
+pub mod io;
+pub mod link;
 pub mod mapping;
 pub mod message;
 pub mod modbus;
 pub mod plan;
 pub mod publish;
+pub mod rediscover;
 pub mod regmap;
 pub mod sensors;
 mod tables;
