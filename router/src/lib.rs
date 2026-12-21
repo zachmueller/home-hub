@@ -6,5 +6,11 @@
 //! Spec: the router design note ("Telemetry ingestion and routing service").
 //! The MQTT contract is `docs/spec.md`, implemented by `telemetry-spec`.
 
+pub mod buffer;
+pub mod commands;
 pub mod config;
+pub mod discovery;
+pub mod ha;
+pub mod rejected;
+pub mod series;
 pub mod settings;
