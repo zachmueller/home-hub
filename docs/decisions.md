@@ -1296,3 +1296,35 @@ certificates, for the Pi, the dev stack and the tests alike.
   source's `analyst` password (`$__file{…}`). Dev Postgres stays without
   TLS: it's on loopback only, and Postgres's TLS is for the Pi's LAN
   listener (decision 57).
+
+## 61. The Pi's stack on TLS (security step 5)
+
+- **Mosquitto on the Pi is configured as in decision 60**: one listener on
+  8883, published on `HUB_BIND_IP`, and nothing on 1883 at all. The
+  rehearsal checks that only 8883 is published, that nothing listens on
+  1883 inside the container, that plain MQTT and a client without a
+  certificate are refused, and that `admin`, the router and a device get
+  in with theirs (the positive case, so the refusals mean something).
+- **The CA is what decides who may log in.** A certificate's common name is
+  the login, so any certificate the CA has signed gets in, with the ACL
+  rules of its name. That's the job the `password_file` did. `make-certs`
+  only issues certificates for logins in `router.toml`, and a lost one is
+  revoked through the CRL. The ACL test checks that certificates from
+  another CA, revoked ones, and clients that don't trust the hub's CA are
+  all refused.
+- **`make-password-file` is gone**, and with it the vault's `mqtt-<login>`
+  items: no MQTT login has a password now. The build plan's 1Password
+  layout still describes them. That plan isn't edited here.
+- **The data folder's `tls/`** has one folder per service, owned by the user
+  it runs as and private to it (0700, keys 0600): `mosquitto` (uid 1883),
+  `postgres` (uid 70) and `router` (uid 10001), each with only what it uses.
+  `prepare-data-dir <data dir> <tls dir> <acl_file>` installs them from
+  what `make-certs hub` wrote. Home Assistant's certificate and key aren't
+  installed on the Pi: they're uploaded in its UI, which keeps its own
+  copies.
+- **The certificate-expiry alert** is a `command_line` sensor,
+  `sensor.hub_certificate_days_left`: the days until the first certificate
+  in the data folder's `tls/` expires (Home Assistant already mounts the
+  folder read-only, and ships the `cryptography` package). The automation
+  fires below 60 days. In the dev stack there's no data folder, so the
+  sensor is unavailable and never fires.

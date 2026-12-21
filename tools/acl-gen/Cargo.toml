@@ -14,5 +14,5 @@ anyhow = "1"
 router = { path = "../../router" }
 
 [dev-dependencies]
-rumqttc = { version = "0.25", default-features = false }
+rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }

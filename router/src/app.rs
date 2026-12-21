@@ -22,7 +22,7 @@ use crate::config::Config;
 use crate::db::ConnectInfo;
 use crate::health;
 use crate::ingest::{Ingest, Outgoing};
-use crate::settings::{MQTT_LOGIN, PG_ROLE, Settings};
+use crate::settings::{PG_ROLE, Settings};
 use crate::state::Shared;
 use crate::writer::{StatsRequest, Writer};
 
@@ -64,17 +64,10 @@ fn mqtt_options(settings: &Settings) -> Result<MqttOptions> {
         settings.mqtt_host.clone(),
         settings.mqtt_port,
     );
-    match (&settings.mqtt_tls, &settings.mqtt_password) {
-        // The client certificate is the login: its common name is `router`.
-        (Some(tls), _) => {
-            options.set_transport(tls.transport()?);
-        }
-        (None, Some(password)) => {
-            options.set_credentials(MQTT_LOGIN, password.clone());
-        }
-        (None, None) => anyhow::bail!("no way to log in to the broker"),
-    }
     options
+        // TLS, and the client certificate is the login: its common name is
+        // `router` (`settings::MQTT_LOGIN`).
+        .set_transport(settings.mqtt_tls.transport()?)
         // A persistent session: the broker queues QoS 1 messages for this
         // client ID while the router is away.
         .set_clean_session(false)

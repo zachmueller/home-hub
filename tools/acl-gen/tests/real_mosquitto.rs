@@ -3,22 +3,26 @@
 //! This is the access rules table from the hub design note, checked row by
 //! row: for every login, what it can publish and what it receives.
 //!
-//! The broker is built the way the Pi's is: `make-password-file` (with a
-//! fake `op`) writes the password file, `prepare-data-dir` installs it and
-//! the generated ACL, and the Pi's own `mosquitto.conf` is used.
+//! The broker is built the way the Pi's is: `make-certs` (with a test CA
+//! whose key stays in the scratch folder) issues the broker's certificate
+//! and one client certificate per login, `prepare-data-dir` installs them
+//! and the generated ACL, and the Pi's own `mosquitto.conf` is used. So
+//! every client connects over TLS, and logs in with its certificate.
 //!
 //! Needs Docker, so it's ignored by default. Run it with `make test-acl`.
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use router::config::Config;
-use rumqttc::{AsyncClient, ConnectReturnCode, ConnectionError, Event, MqttOptions, Packet, QoS};
+use router::tls::{TlsFiles, install_crypto_provider};
+use rumqttc::{
+    AsyncClient, ConnectionError, Event, MqttOptions, Packet, QoS, TlsConfiguration, Transport,
+};
 
 const CONFIG: &str = r#"
 [[device]]
@@ -84,38 +88,39 @@ impl Broker {
         )
         .unwrap();
 
-        // A fake `op`: every login's password is `pw-mqtt-<login>`.
-        let op = scratch.join("op");
-        fs::write(
-            &op,
-            "#!/bin/sh\n[ \"$1\" = read ] || exit 2\nitem=${2%/password}\necho \"pw-${item##*/}\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&op, fs::Permissions::from_mode(0o755)).unwrap();
-
-        // The password file, built by the real script.
-        let password_path = scratch.join("password_file");
-        run(
-            Command::new(root().join("deploy/scripts/make-password-file"))
-                .arg(&config_path)
-                .arg(&password_path)
-                .env("OP", &op)
+        // The certificates, made by the real script.
+        let make_certs = |args: &[&str]| {
+            run(Command::new(root().join("deploy/scripts/make-certs"))
+                .args(args)
+                .current_dir(&scratch)
                 .env("ACL_GEN", env!("CARGO_BIN_EXE_acl-gen"))
-                .current_dir(root()),
-        );
-        let hashed = fs::read_to_string(&password_path).unwrap();
-        assert_eq!(hashed.lines().count(), 5, "three services and two devices");
-        assert!(
-            !hashed.contains("pw-mqtt-"),
-            "no plain passwords in the file"
-        );
+                .env("OP", "/nonexistent/op"));
+        };
+        make_certs(&["ca", "ca"]);
+        // A certificate that was issued, then revoked.
+        make_certs(&["client", "ca", "revoked", "sigen_inverter", "router.toml"]);
+        make_certs(&["revoke", "ca", "revoked/sigen_inverter.pem"]);
+        // What the Pi gets, then a certificate for every other login.
+        make_certs(&["hub", "ca", "tls", "router.toml", "--ip", "127.0.0.1"]);
+        for login in ["admin", "sigen_inverter", "hp_living_room"] {
+            make_certs(&["client", "ca", "tls", login, "router.toml"]);
+        }
+        // A CA nobody trusts, and a certificate from it with a real login.
+        make_certs(&["ca", "other-ca"]);
+        make_certs(&[
+            "client",
+            "other-ca",
+            "other",
+            "sigen_inverter",
+            "router.toml",
+        ]);
 
         // The data folder, on the machine Docker runs on, set up by the real
         // script.
         let data_dir = format!("/tmp/home-hub-acl-{nonce}");
         run(Command::new(root().join("deploy/scripts/prepare-data-dir"))
             .arg(&data_dir)
-            .arg(&password_path)
+            .arg(scratch.join("tls"))
             .arg(&acl_path));
 
         // The Pi's mosquitto.conf is copied in, so this works whether or not
@@ -123,11 +128,11 @@ impl Broker {
         let container = docker(&[
             "create",
             "--publish",
-            "127.0.0.1::1883",
+            "127.0.0.1::8883",
             "--volume",
             &format!("{data_dir}/mosquitto/acl_file:/mosquitto/config/acl_file:ro"),
             "--volume",
-            &format!("{data_dir}/mosquitto/password_file:/mosquitto/config/password_file:ro"),
+            &format!("{data_dir}/tls/mosquitto:/mosquitto/certs:ro"),
             IMAGE,
         ]);
         let conf = root().join("deploy/mosquitto/mosquitto.conf");
@@ -137,7 +142,7 @@ impl Broker {
             &format!("{container}:/mosquitto/config/mosquitto.conf"),
         ]);
         docker(&["start", &container]);
-        let mapping = docker(&["port", &container, "1883/tcp"]);
+        let mapping = docker(&["port", &container, "8883/tcp"]);
         let port = mapping
             .lines()
             .next()
@@ -151,6 +156,20 @@ impl Broker {
             scratch,
             port,
         }
+    }
+
+    /// The CA, and a login's certificate and key, from `folder`.
+    fn files(&self, folder: &str, login: &str) -> TlsFiles {
+        TlsFiles {
+            ca: self.scratch.join("tls/ca.pem"),
+            cert: self.scratch.join(format!("{folder}/{login}.pem")),
+            key: self.scratch.join(format!("{folder}/{login}.key")),
+        }
+    }
+
+    /// A login's own transport: the hub's CA and its certificate.
+    fn login(&self, login: &str) -> Transport {
+        self.files("tls", login).transport().unwrap()
     }
 
     fn warnings(&self) -> Vec<String> {
@@ -200,11 +219,14 @@ struct Client {
 }
 
 impl Client {
-    /// Connects, and subscribes to everything. What arrives is then down to
-    /// the broker's access rules.
-    async fn connect(port: u16, login: &str, password: &str) -> Result<Self, String> {
-        let mut options = MqttOptions::new(format!("test-{login}"), "127.0.0.1", port);
-        options.set_credentials(login, password);
+    /// Connects to the broker on 127.0.0.1 through `transport`, and
+    /// subscribes to everything. What arrives is then down to the broker's
+    /// access rules. Gives up at the first error.
+    async fn connect(port: u16, name: &str, transport: Transport) -> Result<Self, String> {
+        let mut options = MqttOptions::new(format!("test-{name}"), "127.0.0.1", port);
+        options
+            .set_transport(transport)
+            .set_keep_alive(Duration::from_secs(5));
         let (client, mut eventloop) = AsyncClient::new(options, 100);
         client.subscribe("#", QoS::AtLeastOnce).await.unwrap();
 
@@ -228,13 +250,16 @@ impl Client {
                         ));
                     }
                     Ok(_) => {}
-                    Err(ConnectionError::ConnectionRefused(code)) => {
+                    Err(error) => {
                         if let Some(tx) = ready_tx.take() {
-                            let _ = tx.send(Err(format!("{code:?}")));
+                            let _ = tx.send(Err(match error {
+                                ConnectionError::ConnectionRefused(code) => format!("{code:?}"),
+                                other => other.to_string(),
+                            }));
+                            break;
                         }
-                        break;
+                        tokio::time::sleep(Duration::from_millis(100)).await;
                     }
-                    Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
                 }
             }
         });
@@ -343,13 +368,13 @@ const LOGINS: [&str; 5] = [
 async fn the_generated_acl_enforces_the_access_table() {
     let broker = Broker::start();
 
-    // Connect every login, retrying while the broker starts.
+    // Connect every login with its own certificate, retrying while the
+    // broker starts.
     let mut clients = Vec::new();
     for login in LOGINS {
-        let password = format!("pw-mqtt-{login}");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let client = loop {
-            match Client::connect(broker.port, login, &password).await {
+            match Client::connect(broker.port, login, broker.login(login)).await {
                 Ok(client) => break client,
                 Err(error) if tokio::time::Instant::now() > deadline => {
                     panic!("{login} couldn't log in: {error}")
@@ -361,32 +386,44 @@ async fn the_generated_acl_enforces_the_access_table() {
     }
     let client = |login: &str| &clients.iter().find(|(l, _)| *l == login).unwrap().1;
 
-    // No anonymous access, and a wrong password is refused.
-    let refused = format!("{:?}", ConnectReturnCode::NotAuthorized);
-    let mut anonymous = MqttOptions::new("test-anonymous", "127.0.0.1", broker.port);
-    anonymous.set_keep_alive(Duration::from_secs(5));
-    let (_client, mut eventloop) = AsyncClient::new(anonymous, 10);
-    let outcome = loop {
-        match eventloop.poll().await {
-            Err(ConnectionError::ConnectionRefused(code)) => break format!("{code:?}"),
-            Ok(Event::Incoming(Packet::ConnAck(_))) => break "accepted".to_owned(),
-            Ok(_) => {}
-            Err(error) => break error.to_string(),
-        }
-    };
-    assert_eq!(outcome, refused, "an anonymous client must be refused");
-    assert!(
-        Client::connect(broker.port, "sigen_inverter", "pw-mqtt-router")
-            .await
-            .is_err(),
-        "a device can't log in with another login's password"
-    );
-    assert!(
-        Client::connect(broker.port, "not_a_login", "pw-mqtt-not_a_login")
-            .await
-            .is_err(),
-        "a login that isn't in the password file is refused"
-    );
+    // Who can't get in at all.
+    install_crypto_provider();
+    let ca = fs::read(broker.scratch.join("tls/ca.pem")).unwrap();
+    let refusals = [
+        (
+            "a client with no certificate",
+            Transport::Tls(TlsConfiguration::Simple {
+                ca: ca.clone(),
+                alpn: None,
+                client_auth: None,
+            }),
+        ),
+        (
+            "a certificate from another CA, for a real login",
+            broker.files("other", "sigen_inverter").transport().unwrap(),
+        ),
+        (
+            "a revoked certificate",
+            broker
+                .files("revoked", "sigen_inverter")
+                .transport()
+                .unwrap(),
+        ),
+        ("plain MQTT on the TLS port", Transport::Tcp),
+        (
+            "a client that doesn't trust the broker's CA",
+            TlsFiles {
+                ca: broker.scratch.join("other-ca/ca.pem"),
+                ..broker.files("tls", "sigen_inverter")
+            }
+            .transport()
+            .unwrap(),
+        ),
+    ];
+    for (what, transport) in refusals {
+        let outcome = Client::connect(broker.port, "refused", transport).await;
+        assert!(outcome.is_err(), "{what} was let in");
+    }
 
     // Writes: each login publishes, and admin (who reads everything) says
     // what got through.
@@ -444,6 +481,6 @@ async fn the_generated_acl_enforces_the_access_table() {
         }
     }
 
-    // Set up this way, Mosquitto has no complaints about either file.
+    // Set up this way, Mosquitto has no complaints about its files.
     assert_eq!(broker.warnings(), Vec::<String>::new());
 }

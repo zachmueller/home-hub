@@ -121,10 +121,12 @@ fn make_env_reads_every_secret_in_the_committed_example() {
         "PG_OWNER_PASSWORD=pw-pg-postgres",
         "PG_ROUTER_PASSWORD=pw-pg-router",
         "PG_ANALYST_PASSWORD=pw-pg-analyst",
-        "MQTT_ROUTER_PASSWORD=pw-mqtt-router",
     ] {
         assert!(written.lines().any(|l| l == line), "{line} is missing");
     }
+    // Broker logins are client certificates, so there are no MQTT
+    // passwords to fetch.
+    assert!(!written.contains("MQTT_ROUTER_PASSWORD"), "{written}");
 }
 
 #[test]

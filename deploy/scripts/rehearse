@@ -9,9 +9,10 @@
 #
 #   docker compose --env-file .env.dev ps
 #
-# Passwords come from scripts/dev-op, a stand-in for the 1Password CLI, so
-# the real `make-env`, `make-password-file` and `prepare-data-dir` are what
-# get rehearsed. Nothing here touches 1Password.
+# Passwords come from scripts/dev-op, a stand-in for the 1Password CLI, and
+# certificates from a throwaway CA in .rehearsal/ (ignored by git), so the
+# real `make-env`, `make-certs` and `prepare-data-dir` are what get
+# rehearsed. Nothing here touches 1Password.
 #
 # Needs the router image: run `make image` first.
 set -eu
@@ -28,7 +29,9 @@ firmware_port=28080
 image=eclipse-mosquitto:2.0.23
 
 compose() { docker compose --env-file .env.dev "$@"; }
-secret() { sed -n "s/^$1=//p" .dev-secrets; }
+work=.rehearsal
+# make-certs reads the logins from router.toml with acl-gen.
+make_certs() { ACL_GEN="cargo run --quiet --manifest-path $repo/Cargo.toml -p acl-gen --" scripts/make-certs "$@"; }
 
 up() {
     docker image inspect home-hub/router >/dev/null 2>&1 || {
@@ -46,10 +49,15 @@ up() {
         .env.example > .env.dev.tpl
     OP=scripts/dev-op scripts/make-env .env.dev.tpl .env.dev
 
-    password_file=$(mktemp)
-    trap 'rm -f "$password_file"' EXIT
-    (cd "$repo" && OP=deploy/scripts/dev-op deploy/scripts/make-password-file deploy/router.toml "$password_file")
-    scripts/prepare-data-dir "$data_dir" "$password_file" mosquitto/acl_file
+    # A throwaway CA, whose key stays in $work/ca. The hub's address in the
+    # rehearsal is 127.0.0.1. The checks below log in as a device and as
+    # admin too.
+    mkdir -p "$work"
+    [ -f "$work/ca/ca.pem" ] || make_certs ca "$work/ca" 2>/dev/null
+    make_certs hub "$work/ca" "$work/tls" router.toml --ip 127.0.0.1
+    make_certs client "$work/ca" "$work/tls" sigen_inverter router.toml
+    make_certs client "$work/ca" "$work/tls" admin router.toml
+    scripts/prepare-data-dir "$data_dir" "$work/tls" mosquitto/acl_file
 
     compose up -d --wait timescaledb mosquitto
     compose run --rm migrate
@@ -86,7 +94,7 @@ checks() {
     # Passwords reach the containers as secret files, so `docker inspect`
     # (environment, mounts, labels) must not show any of them.
     leaked=0
-    for name in PG_OWNER_PASSWORD PG_ROUTER_PASSWORD PG_ANALYST_PASSWORD MQTT_ROUTER_PASSWORD; do
+    for name in PG_OWNER_PASSWORD PG_ROUTER_PASSWORD PG_ANALYST_PASSWORD; do
         value=$(sed -n "s/^$name=//p" .env.dev)
         [ -n "$value" ] || continue
         for service in mosquitto timescaledb router homeassistant firmware; do
@@ -145,17 +153,44 @@ checks() {
     check "the firmware folder is read-only to the server" read-only "$readonly_mount"
 
     echo "Broker and router"
-    pub() { compose exec -T mosquitto mosquitto_pub -h 127.0.0.1 "$@" 2>&1 | head -1; }
-    case "$(pub -t telemetry/sigen_inverter/state -m x)" in
-        *"not authorised"*) anonymous=refused ;; *) anonymous=accepted ;;
-    esac
-    check "an anonymous client is refused" refused "$anonymous"
-    device_password=$(secret mqtt-sigen_inverter)
+    # pub <login, or - for none> <mosquitto_pub options>: publishes from a
+    # client on the LAN side (the published port), trusting the hub's CA, and
+    # logging in with that login's certificate. The files go in on stdin. Its
+    # status is mosquitto_pub's: 0 once the broker has accepted the login.
+    pub() {
+        login=$1
+        shift
+        files=ca.pem
+        [ "$login" = - ] || files="ca.pem $login.pem $login.key"
+        # shellcheck disable=SC2086 # $files is a list
+        tar -cf - -C "$work/tls" $files |
+            docker run --rm -i --network host --entrypoint sh "$image" -c \
+                'mkdir -p /c && tar -xf - -C /c && exec mosquitto_pub "$@"' sh \
+                -h 127.0.0.1 -p "$MQTT_PORT" "$@" >/dev/null 2>&1
+    }
+    tls() { echo "--cafile /c/ca.pem --cert /c/$1.pem --key /c/$1.key"; }
+    outcome() { if "$@"; then echo accepted; else echo refused; fi; }
+    ports=$(docker port home-hub-mosquitto-1 | tr '\n' ' ')
+    check "only the TLS port is published" "8883/tcp -> 127.0.0.1:$MQTT_PORT " "$ports"
+    plain=$(compose exec -T mosquitto sh -c 'nc -z 127.0.0.1 1883 && echo open || echo closed')
+    check "nothing listens on 1883" closed "$plain"
+    # shellcheck disable=SC2046 # tls's output is a list of options
+    check "admin logs in with its certificate" accepted \
+        "$(outcome pub admin $(tls admin) -t rehearsal/admin -m ok)"
+    check "plain MQTT on the TLS port is refused" refused \
+        "$(outcome pub - -t rehearsal/plain -m x)"
+    check "a client without a certificate is refused" refused \
+        "$(outcome pub - --cafile /c/ca.pem -t rehearsal/no-cert -m x)"
+    logins=$(docker logs home-hub-mosquitto-1 2>&1 | grep -c "u'router'" || true)
+    [ "$logins" -gt 0 ] && router_login=yes || router_login=no
+    check "the router logged in with its certificate" yes "$router_login"
     marker=$(date +%s)
     ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
-    pub -u sigen_inverter -P "$device_password" -q 1 -t telemetry/sigen_inverter/state \
+    # shellcheck disable=SC2046
+    pub sigen_inverter $(tls sigen_inverter) -q 1 -t telemetry/sigen_inverter/state \
         -m "{\"v\":1,\"ts\":\"$ts\",\"readings\":{\"rehearsal_marker\":$marker}}" >/dev/null
-    pub -u sigen_inverter -P "$device_password" -q 1 -t telemetry/other_device/state \
+    # shellcheck disable=SC2046
+    pub sigen_inverter $(tls sigen_inverter) -q 1 -t telemetry/other_device/state \
         -m "{\"v\":1,\"ts\":\"$ts\",\"readings\":{\"rehearsal_marker\":$marker}}" >/dev/null
     sleep 4
     check "a device's reading reaches the database through the router" 1 \
@@ -179,6 +214,13 @@ checks() {
     disk=$(compose exec -T homeassistant sh -c "df -P /hub-data | awk 'NR==2 { gsub(\"%\", \"\", \$5); print \$5 }'")
     case "$disk" in ''|*[!0-9]*) sees=no ;; *) sees=yes ;; esac
     check "it can read the data disk's usage" yes "$sees"
+    # The same command as the certificate-expiry sensor: the days until the
+    # first of the hub's certificates expires. The server ones are 5 years.
+    command=$(sed -n 's/^ *command: "\(python3 -c .*cryptography.*\)"$/\1/p' homeassistant/packages/hub_monitoring.yaml |
+        sed 's/\\"/"/g')
+    days=$(compose exec -T homeassistant sh -c "$command" 2>/dev/null || echo none)
+    case "$days" in 18[0-9][0-9]) days_ok=yes ;; *) days_ok="no ($days)" ;; esac
+    check "it reads how long the certificates have left" yes "$days_ok"
 
     if [ "$failures" -eq 0 ]; then
         echo "rehearse: every check passed"
@@ -193,6 +235,7 @@ down() {
     docker run --rm --network none -v "$(dirname "$data_dir"):/parent" "$image" \
         rm -rf "/parent/$(basename "$data_dir")"
     rm -f .env.dev .env.dev.tpl .dev-secrets
+    rm -rf "./$work"
     echo "rehearse: stopped, and the rehearsal's data is deleted" >&2
 }
 

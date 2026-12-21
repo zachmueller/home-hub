@@ -31,3 +31,6 @@ firmware/sigen-esp32/components_*.lock
 .idea/
 .vscode/
 *.swp
+
+# The deploy rehearsal's throwaway CA and certificates
+/deploy/.rehearsal/

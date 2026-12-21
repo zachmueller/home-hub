@@ -29,19 +29,20 @@ services:
     image: eclipse-mosquitto:2.0.23
     mem_limit: 128m
     networks: [hub]
+    # TLS only, with a client certificate for every client (mosquitto.conf).
     ports:
-      - "${HUB_BIND_IP:?set in .env}:${MQTT_PORT:?set in .env}:1883"
+      - "${HUB_BIND_IP:?set in .env}:${MQTT_PORT:?set in .env}:8883"
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      # Both put in the data folder by scripts/prepare-data-dir, owned by
-      # Mosquitto's user, which is how Mosquitto wants them. The acl_file is
-      # a copy of ./mosquitto/acl_file. The password_file is built from
-      # 1Password by scripts/make-password-file, and isn't in the repo.
+      # Put in the data folder by scripts/prepare-data-dir, owned by
+      # Mosquitto's user, which is how Mosquitto wants them: a copy of
+      # ./mosquitto/acl_file, and the broker's certificate, key, the CA and
+      # its CRL (scripts/make-certs hub). None of them is in the repo.
       - ${HUB_DATA_DIR:?set in .env}/mosquitto/acl_file:/mosquitto/config/acl_file:ro
-      - ${HUB_DATA_DIR:?set in .env}/mosquitto/password_file:/mosquitto/config/password_file:ro
+      - ${HUB_DATA_DIR:?set in .env}/tls/mosquitto:/mosquitto/certs:ro
       - ${HUB_DATA_DIR:?set in .env}/mosquitto/data:/mosquitto/data
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883"]
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8883"]
       interval: 10s
       timeout: 3s
       retries: 6
@@ -131,17 +132,22 @@ services:
     networks: [hub]
     environment:
       ROUTER_CONFIG: /etc/router/router.toml
+      # The broker's certificate names `mosquitto`, which is what the router
+      # checks it against. Its client certificate is its login.
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      MQTT_ROUTER_PASSWORD_FILE: /run/secrets/mqtt_router_password
+      MQTT_PORT: "8883"
+      MQTT_CA_FILE: /etc/router/tls/ca.pem
+      MQTT_CERT_FILE: /etc/router/tls/router.pem
+      MQTT_KEY_FILE: /etc/router/tls/router.key
       PG_HOST: timescaledb
       PG_PORT: "5432"
       PG_DATABASE: ${PG_DATABASE:?set in .env}
       PG_ROUTER_PASSWORD_FILE: /run/secrets/pg_router_password
       FIRMWARE_BASE_URL: ${FIRMWARE_BASE_URL:?set in .env}
-    secrets: [mqtt_router_password, pg_router_password]
+    secrets: [pg_router_password]
     volumes:
       - ./router.toml:/etc/router/router.toml:ro
+      - ${HUB_DATA_DIR:?set in .env}/tls/router:/etc/router/tls:ro
     # It doesn't wait for the database: it buffers until Postgres is up.
     depends_on:
       mosquitto:
@@ -196,5 +202,3 @@ secrets:
     environment: PG_ROUTER_PASSWORD
   pg_analyst_password:
     environment: PG_ANALYST_PASSWORD
-  mqtt_router_password:
-    environment: MQTT_ROUTER_PASSWORD

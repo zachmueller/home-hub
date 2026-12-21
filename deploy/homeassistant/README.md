@@ -6,9 +6,12 @@ Home Assistant writes itself.
 
 ## What the files here set up
 
-- **Sensors:** `sensor.hub_disk_used` (how full the SSD is) and
-  `sensor.hub_memory_used`, both read with small shell commands.
+- **Sensors:** `sensor.hub_disk_used` (how full the SSD is),
+  `sensor.hub_memory_used`, and `sensor.hub_certificate_days_left` (days
+  until the first of the hub's certificates in the data folder expires),
+  each read with a small command.
 - **Alerts**, as automations that call one script, `script.hub_alert`:
+  - one of the hub's certificates expires within 60 days
   - the disk passes 80%
   - `db_open_chunk_bytes` passes 250MB (plan a shorter chunk interval), and
     384MB (shorten it now)
@@ -28,10 +31,16 @@ every allowlisted sensor, and gives each a fixed entity ID:
 Home Assistant no longer reads these from YAML.
 
 1. **The MQTT broker.** Settings → Devices & services → Add integration →
-   MQTT. Broker: the Pi's LAN address. Port: `MQTT_PORT`. Username:
-   `homeassistant`. Password: the `mqtt-homeassistant` item in the `Smart
-   Home Hub` vault. Leave Discovery on, with the default prefix
-   `homeassistant`.
+   MQTT. Broker: the Pi's LAN address (the broker's certificate names it).
+   Port: `MQTT_PORT` (8883). Leave the username and password empty. Under
+   the advanced options: "Use a client certificate" on, with
+   `homeassistant.pem` and `homeassistant.key` from `make-certs hub`'s
+   `tls/`; "Broker certificate validation" set to Custom, with `tls/ca.pem`;
+   transport TCP. The certificate is the login. Leave Discovery on, with the
+   default prefix `homeassistant`. Home Assistant keeps its own copies, so
+   delete the Mac's `tls/` afterwards. (The dev stack's `dev/ha-setup.sh`
+   does the same through Home Assistant's API, and was checked against
+   2026.12.3.)
 2. **The web UI's listening address** (optional). With host networking,
    Home Assistant listens on port 8123 on every interface the Pi has, behind
    its own login. To limit it to the LAN address: Settings → System →

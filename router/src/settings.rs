@@ -11,7 +11,8 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::config::parse_duration;
 use crate::tls::TlsFiles;
 
-/// The broker login and fixed client ID the router uses.
+/// The router's broker login (its client certificate's common name), and
+/// the fixed client ID it uses.
 pub const MQTT_LOGIN: &str = "router";
 
 /// The database role the router connects as.
@@ -25,15 +26,14 @@ pub struct Settings {
 
     /// `MQTT_HOST`.
     pub mqtt_host: String,
-    /// `MQTT_PORT`. Defaults to 1883.
+    /// `MQTT_PORT`. Defaults to 8883, the TLS port.
     pub mqtt_port: u16,
-    /// `MQTT_CA_FILE`, `MQTT_CERT_FILE` and `MQTT_KEY_FILE`: TLS, with the
-    /// router's client certificate, which is also its login.
-    pub mqtt_tls: Option<TlsFiles>,
-    /// `MQTT_ROUTER_PASSWORD`, or the contents of the file
-    /// `MQTT_ROUTER_PASSWORD_FILE` names: a plain-text login, for a broker
-    /// without TLS. Only one of this and `mqtt_tls` is used.
-    pub mqtt_password: Option<String>,
+    /// `MQTT_CA_FILE`, `MQTT_CERT_FILE` and `MQTT_KEY_FILE`: the CA the
+    /// broker's certificate must chain to, and the router's client
+    /// certificate and key. The certificate is the router's login (its
+    /// common name is `router`): there's no password, and no plain-text
+    /// connection.
+    pub mqtt_tls: TlsFiles,
     /// `ROUTER_MQTT_CLIENT_ID`. Defaults to `router`. It must stay the same
     /// from one run to the next, or the broker's queue for the persistent
     /// session is lost.
@@ -113,23 +113,10 @@ impl Settings {
             }
         };
 
-        let mqtt_tls = match (
-            optional("MQTT_CA_FILE"),
-            optional("MQTT_CERT_FILE"),
-            optional("MQTT_KEY_FILE"),
-        ) {
-            (None, None, None) => None,
-            (Some(ca), Some(cert), Some(key)) => Some(TlsFiles {
-                ca: ca.into(),
-                cert: cert.into(),
-                key: key.into(),
-            }),
-            _ => bail!("MQTT_CA_FILE, MQTT_CERT_FILE and MQTT_KEY_FILE go together"),
-        };
-        let mqtt_password = if mqtt_tls.is_some() {
-            None
-        } else {
-            Some(secret("MQTT_ROUTER_PASSWORD").context("MQTT_CA_FILE is not set either")?)
+        let mqtt_tls = TlsFiles {
+            ca: required("MQTT_CA_FILE")?.into(),
+            cert: required("MQTT_CERT_FILE")?.into(),
+            key: required("MQTT_KEY_FILE")?.into(),
         };
 
         let firmware_base_url = required("FIRMWARE_BASE_URL")?;
@@ -143,9 +130,8 @@ impl Settings {
                 .unwrap_or_else(|| "router.toml".to_owned())
                 .into(),
             mqtt_host: required("MQTT_HOST")?,
-            mqtt_port: port("MQTT_PORT", 1883)?,
+            mqtt_port: port("MQTT_PORT", 8883)?,
             mqtt_tls,
-            mqtt_password,
             mqtt_client_id: optional("ROUTER_MQTT_CLIENT_ID")
                 .unwrap_or_else(|| MQTT_LOGIN.to_owned()),
             pg_host: required("PG_HOST")?,
@@ -192,7 +178,9 @@ mod tests {
 
     const REQUIRED: &[(&str, &str)] = &[
         ("MQTT_HOST", "broker.example.invalid"),
-        ("MQTT_ROUTER_PASSWORD", "mqtt-pw"),
+        ("MQTT_CA_FILE", "/tls/ca.pem"),
+        ("MQTT_CERT_FILE", "/tls/router.pem"),
+        ("MQTT_KEY_FILE", "/tls/router.key"),
         ("PG_HOST", "db.example.invalid"),
         ("PG_DATABASE", "telemetry"),
         ("PG_ROUTER_PASSWORD", "pg-pw"),
@@ -228,7 +216,7 @@ mod tests {
     fn defaults() {
         let settings = Settings::from_lookup(lookup(REQUIRED, &[])).unwrap();
         assert_eq!(settings.config_path, PathBuf::from("router.toml"));
-        assert_eq!(settings.mqtt_port, 1883);
+        assert_eq!(settings.mqtt_port, 8883);
         assert_eq!(settings.mqtt_client_id, "router");
         assert_eq!(settings.pg_port, 5432);
         assert_eq!(settings.flush_interval, Duration::from_secs(2));
@@ -285,29 +273,15 @@ mod tests {
     }
 
     #[test]
-    fn tls_needs_all_three_files_and_replaces_the_password() {
-        let settings = Settings::from_lookup(lookup(
-            REQUIRED,
-            &[
-                ("MQTT_CA_FILE", "/tls/ca.pem"),
-                ("MQTT_CERT_FILE", "/tls/router.pem"),
-                ("MQTT_KEY_FILE", "/tls/router.key"),
-            ],
-        ))
-        .unwrap();
+    fn the_broker_is_reached_over_tls_with_a_client_certificate() {
+        let settings = Settings::from_lookup(lookup(REQUIRED, &[])).unwrap();
         assert_eq!(
             settings.mqtt_tls,
-            Some(TlsFiles {
+            TlsFiles {
                 ca: "/tls/ca.pem".into(),
                 cert: "/tls/router.pem".into(),
                 key: "/tls/router.key".into(),
-            })
-        );
-        assert_eq!(settings.mqtt_password, None);
-        assert!(
-            error(&[("MQTT_CA_FILE", "/tls/ca.pem")]).contains("go together"),
-            "{}",
-            error(&[("MQTT_CA_FILE", "/tls/ca.pem")])
+            }
         );
     }
 

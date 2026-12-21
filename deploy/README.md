@@ -1,12 +1,14 @@
 # The hub's deployment
 
 Everything the Pi runs, as config: one Compose file, and the config each
-service reads. Nothing here holds an address, a hostname or a password. Those
-go in `.env`, which git ignores.
+service reads. Nothing here holds an address, a hostname, a password or a
+key. Those go in `.env` and `tls/`, which git ignores, and reach the
+containers as files: passwords as Compose secrets, certificates from the
+data folder. See `docs/security.md`.
 
 | Service | Image | Memory limit | Reachable from |
 |---|---|---|---|
-| `mosquitto` | `eclipse-mosquitto` | 128MB | The LAN, on `MQTT_PORT` |
+| `mosquitto` | `eclipse-mosquitto` | 128MB | The LAN, on `MQTT_PORT` (8883): TLS only, and every client logs in with a client certificate |
 | `timescaledb` | `timescale/timescaledb` (PG16) | 1.5GB | The Compose network (as `router`) and the Mac (as `analyst`), on `PG_PORT` |
 | `router` | `home-hub/router`, built by `make image` | 256MB | Nothing: it only connects out |
 | `homeassistant` | `ghcr.io/home-assistant/home-assistant` | 1.2GB | Every interface the Pi has, on 8123 (host networking), behind its own login |
@@ -33,37 +35,57 @@ project: `docker compose --env-file .env.dev ps`, from this folder.
 ## Putting it on the Pi
 
 The step-by-step runbook comes with the cutover (`docs/cutover.md`). In
-outline, with the first three steps on the Mac, where 1Password is:
+outline, with the first four steps on the Mac, where 1Password is:
 
 1. **`.env`.** Copy `.env.example` to `.env.tpl`, replace every `CHANGE_ME`,
    then `scripts/make-env .env.tpl .env`. It reads each `op://` value from
    1Password.
-2. **The broker's password file.** `scripts/make-password-file router.toml
-   password_file`, run from the repo root. One login per service and per
-   device in `router.toml`, each from the `mqtt-<login>` item.
-3. **The router image.** `make image`, then `docker save home-hub/router |
+2. **The CA, once.** `scripts/make-certs ca <ca folder>`, with the folder
+   outside the repo (say `~/home-hub-ca`). Store `ca.key` in 1Password as it
+   says (the `tls-ca` document), then delete the local copy. Keep the
+   folder: it records every certificate issued, which revoking one needs.
+   Nothing else in it is secret. Needs OpenSSL 3 (`brew install openssl`).
+3. **The hub's certificates.** `scripts/make-certs hub <ca folder> tls
+   router.toml --ip <HUB_BIND_IP>`, from this folder. It writes `tls/`
+   (ignored by git): the broker's and Postgres's server certificates, the
+   router's and Home Assistant's client certificates, the CA and its CRL.
+   And one for you, as `admin`: `scripts/make-certs client <ca folder>
+   ~/.config/home-hub admin router.toml`.
+4. **The router image.** `make image`, then `docker save home-hub/router |
    ssh <pi> docker load`.
-4. **On the Pi**, from this folder, with `.env` and `password_file` copied
-   across:
+5. **On the Pi**, from this folder, with `.env` and `tls/` copied across
+   (`chmod 600 .env`):
 
    ```sh
-   scripts/prepare-data-dir "$HUB_DATA_DIR" password_file mosquitto/acl_file
+   scripts/prepare-data-dir "$HUB_DATA_DIR" tls mosquitto/acl_file
+   rm -r tls      # the data folder has its own copies now
    docker compose --env-file .env up -d --wait timescaledb mosquitto
    docker compose --env-file .env run --rm migrate
    docker compose --env-file .env up -d
    scripts/check-postgres-tuning
    ```
 
-5. **Home Assistant's broker login**, once, in its UI: see
-   `homeassistant/README.md`.
+6. **Home Assistant's broker login**, once, in its UI, with `tls/ca.pem`,
+   `homeassistant.pem` and `homeassistant.key` from the Mac: see
+   `homeassistant/README.md`. Then delete the Mac's `tls/` too.
+
+To watch the broker from the Mac, as `admin` (Mosquitto's clients: `brew
+install mosquitto`):
+
+```sh
+mosquitto_sub -h <HUB_BIND_IP> -p 8883 --cafile <ca folder>/ca.pem \
+    --cert ~/.config/home-hub/admin.pem --key ~/.config/home-hub/admin.key -t '#' -v
+```
 
 ## Changing things later
 
 | To | Do |
 |---|---|
-| Add a device, or change one's class | Edit `router.toml`, run `make acl`, add its `mqtt-<id>` item to 1Password, redo steps 2 and 4 (`prepare-data-dir`), then restart `mosquitto` and `router` |
+| Add a device, or change one's class | Edit `router.toml`, run `make acl`, issue the device's certificate (`make-certs client <ca folder> <out> <device_id> router.toml`) and provision it, copy `mosquitto/acl_file` to the Pi and run `prepare-data-dir` again, then restart `mosquitto` and `router` |
 | Change what Home Assistant gets | Edit `router.toml` and restart `router`. It clears the Discovery configs of sensors that left |
-| Rotate a broker password | Change the item in 1Password, redo steps 2 and 4 (`prepare-data-dir`), restart `mosquitto`. For a device, reflash it too |
+| Renew the hub's certificates (Home Assistant warns 60 days before one expires, and when the hub's address changes) | Steps 3 and 5's `prepare-data-dir`, then restart `mosquitto`, `timescaledb` and `router`. No device changes: they trust the CA, not the certificate |
+| Revoke a client certificate (a lost device, say) | `scripts/make-certs revoke <ca folder> <its certificate>` (the folder keeps a copy of each in `issued/`), copy the new `crl.pem` into `tls/`, `prepare-data-dir`, restart `mosquitto` |
+| Replace a device's certificate | Issue a new one and provision it over USB (the firmware's README). Revoke the old one if it might be out there |
 | Rotate a database password | Change the item, redo step 1, then `run --rm migrate` and restart `router` |
 | Upgrade the router | `make image`, load it on the Pi, `run --rm migrate`, `up -d router` |
 | Publish a firmware image | Copy `<version>.bin` and its `.sha256` into `$HUB_DATA_DIR/firmware/<device_type>/` |
@@ -85,6 +107,13 @@ outline, with the first three steps on the Mac, where 1Password is:
   and `scripts/check-postgres-tuning` shows the two side by side.
 - **The broker's `acl_file` is generated.** Edit `router.toml` and run `make
   acl`. A test fails if the committed file is out of date.
+- **The broker is TLS only, on 8883, with a client certificate for every
+  login.** Its certificate names the hub's address (for devices, Home
+  Assistant and `admin`), `mosquitto` (the router, on the Compose network)
+  and `127.0.0.1`. A certificate's common name is its login, so the CA is
+  what decides who may log in: `make-certs` only issues certificates for
+  the logins in `router.toml`. The CRL lasts 20 years, because an
+  out-of-date one would lock every client out.
 - **The broker caps each client's queue at 64MB** as well as 100,000
   messages, so a long router outage can't push Mosquitto past its memory
   limit.

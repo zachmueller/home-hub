@@ -17,6 +17,19 @@ command_line:
       state_class: measurement
       scan_interval: 300
 
+  # Days until the first of the hub's certificates expires: the broker's
+  # and Postgres's (5 years), the router's and the CA (20). The router and
+  # Home Assistant check dates, so an expired one stops them. They're in the
+  # data folder, which is mounted read-only (scripts/prepare-data-dir).
+  # Home Assistant ships the `cryptography` package.
+  - sensor:
+      name: Hub certificate days left
+      unique_id: hub_certificate_days_left
+      command: "python3 -c \"import glob, datetime; from cryptography import x509; now = datetime.datetime.now(datetime.timezone.utc); print(min((x509.load_pem_x509_certificate(open(p, 'rb').read()).not_valid_after_utc - now).days for p in glob.glob('/hub-data/tls/*/*.pem') if not p.endswith('crl.pem')))\""
+      unit_of_measurement: d
+      state_class: measurement
+      scan_interval: 21600
+
   # The Pi's memory in use. A container sees the host's /proc/meminfo.
   - sensor:
       name: Hub memory used
@@ -49,6 +62,24 @@ script:
           message: "{{ message }}"
 
 automation:
+  - id: hub_certificate_expiring
+    alias: "Hub: a certificate expires within 60 days"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.hub_certificate_days_left
+        below: 60
+    actions:
+      - action: script.hub_alert
+        data:
+          alert_id: hub_certificate_expiring
+          title: "Hub: a certificate expires in {{ states('sensor.hub_certificate_days_left') }} days"
+          message: >-
+            One of the hub's certificates is about to expire, and the router
+            and Home Assistant refuse an expired one. On the Mac, make new
+            ones with `scripts/make-certs hub`, install them with
+            `scripts/prepare-data-dir`, and restart Mosquitto, Postgres and the
+            router. No device needs touching. See deploy/README.md.
+
   - id: hub_disk_above_80
     alias: "Hub: disk above 80%"
     triggers:

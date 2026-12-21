@@ -1,24 +1,35 @@
 #!/bin/sh
-# Creates the hub's data folder, and puts Mosquitto's password_file and
-# acl_file in it.
+# Creates the hub's data folder, and installs the broker's acl_file and the
+# hub's certificates and keys in it.
 #
-#   scripts/prepare-data-dir <data dir> <password_file> <acl_file>
+#   scripts/prepare-data-dir <data dir> <tls dir> <acl_file>
+#
+# <tls dir> is what `scripts/make-certs hub` wrote. Each service gets its own
+# folder under <data dir>/tls/, owned by the user it runs as and private to
+# it, holding only what it needs:
+#
+#   tls/mosquitto/  ca.pem crl.pem mosquitto.pem mosquitto.key   (uid 1883)
+#   tls/postgres/   ca.pem postgres.pem postgres.key             (uid 70)
+#   tls/router/     ca.pem router.pem router.key                 (uid 10001)
+#
+# Home Assistant's certificate and key aren't installed: they're uploaded in
+# its UI (homeassistant/README.md).
 #
 # Run it on the machine whose Docker will run the stack, before the first
-# `docker compose up`, and again whenever either file changes (then restart
-# Mosquitto).
+# `docker compose up`, and again whenever a certificate, the CRL or the
+# acl_file changes (then restart the services that use them).
 #
 # It does the work inside a small container, so it needs no sudo and no
 # local tools, and the files end up owned by the users the services run as.
-# It never deletes anything.
+# It never deletes anything but the files it replaces.
 set -eu
 
 if [ $# -ne 3 ]; then
-    echo "usage: prepare-data-dir <data dir> <password_file> <acl_file>" >&2
+    echo "usage: prepare-data-dir <data dir> <tls dir> <acl_file>" >&2
     exit 2
 fi
 data_dir=$1
-password_file=$2
+tls_dir=$2
 acl_file=$3
 image=${MOSQUITTO_IMAGE:-eclipse-mosquitto:2.0.23}
 
@@ -26,35 +37,64 @@ case "$data_dir" in
     /*) ;;
     *) echo "prepare-data-dir: the data dir must be an absolute path" >&2; exit 2 ;;
 esac
-if ! grep -q ':\$[0-9]*\$' "$password_file"; then
-    echo "prepare-data-dir: $password_file doesn't look like a hashed password_file" >&2
-    exit 1
-fi
 if ! grep -q '^user router$' "$acl_file"; then
     echo "prepare-data-dir: $acl_file doesn't look like a generated acl_file" >&2
     exit 1
 fi
+for name in ca.pem crl.pem mosquitto.pem mosquitto.key postgres.pem postgres.key router.pem router.key; do
+    if [ ! -s "$tls_dir/$name" ]; then
+        echo "prepare-data-dir: $tls_dir/$name is missing (make it with \`scripts/make-certs hub\`)" >&2
+        exit 1
+    fi
+done
 
-# Both files go in through stdin, as one archive, so this works whether or
-# not the Docker daemon can see the folder they're in.
+# Everything goes in through stdin, as one archive, so this works whether or
+# not the Docker daemon can see the folder it's in.
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
-( umask 077; cp "$password_file" "$staging/password_file"; cp "$acl_file" "$staging/acl_file" )
+(
+    umask 077
+    cp "$acl_file" "$staging/acl_file"
+    for name in ca.pem crl.pem mosquitto.pem mosquitto.key postgres.pem postgres.key router.pem router.key; do
+        cp "$tls_dir/$name" "$staging/$name"
+    done
+)
 
-tar -cf - -C "$staging" password_file acl_file |
+tar -cf - -C "$staging" . |
     docker run --rm -i --network none -v "$data_dir:/data" "$image" sh -euc '
         umask 022
-        mkdir -p /data/mosquitto/data /data/postgres /data/homeassistant /data/firmware
+        mkdir -p /data/mosquitto/data /data/postgres /data/homeassistant /data/firmware /data/tls
 
-        # Mosquitto reads these after it has dropped to its own user, and
-        # wants them private to that user.
         umask 077
-        mkdir -p /tmp/incoming
-        tar -xf - -C /tmp/incoming
-        chown mosquitto:mosquitto /tmp/incoming/password_file /tmp/incoming/acl_file /data/mosquitto/data
-        chmod 0600 /tmp/incoming/password_file /tmp/incoming/acl_file
-        mv /tmp/incoming/password_file /data/mosquitto/password_file
-        mv /tmp/incoming/acl_file /data/mosquitto/acl_file
+        mkdir -p /tmp/in
+        tar -xf - -C /tmp/in
+
+        # install <dir> <uid:gid> <file>...: the folder and its files private
+        # to that user, keys 0600 and the rest 0644.
+        install_for() {
+            dir=$1 owner=$2
+            shift 2
+            mkdir -p "$dir"
+            for name in "$@"; do
+                cp "/tmp/in/$name" "$dir/$name.new"
+                case "$name" in *.key) chmod 0600 "$dir/$name.new" ;; *) chmod 0644 "$dir/$name.new" ;; esac
+                chown "$owner" "$dir/$name.new"
+                mv "$dir/$name.new" "$dir/$name"
+            done
+            chown "$owner" "$dir"
+            chmod 0700 "$dir"
+        }
+        chmod 0755 /data/tls
+        install_for /data/tls/mosquitto 1883:1883 ca.pem crl.pem mosquitto.pem mosquitto.key
+        install_for /data/tls/postgres 70:70 ca.pem postgres.pem postgres.key
+        install_for /data/tls/router 10001:999 ca.pem router.pem router.key
+
+        # Mosquitto reads its acl_file after it has dropped to its own user,
+        # and wants it private to that user.
+        cp /tmp/in/acl_file /data/mosquitto/acl_file.new
+        chown 1883:1883 /data/mosquitto/acl_file.new /data/mosquitto/data
+        chmod 0600 /data/mosquitto/acl_file.new
+        mv /data/mosquitto/acl_file.new /data/mosquitto/acl_file
 
         # configuration.yaml includes these. Home Assistant only creates them
         # itself when it also creates configuration.yaml.
