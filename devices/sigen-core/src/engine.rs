@@ -171,12 +171,15 @@ pub struct Status {
     /// The clock has synced and polling has started.
     pub polling: bool,
     /// When data last arrived from the inverter, on the monotonic clock.
+    /// `None` if it never has.
     pub last_data_ms: Option<u64>,
     /// In degraded mode.
     pub degraded: bool,
     /// The MQTT client is connected, as far as the engine has been told.
     pub mqtt_connected: bool,
-    /// Messages published live or replayed since boot.
+    /// Messages published live or replayed since boot, including ones with
+    /// only the firmware's own values: use `last_data_ms` to tell whether
+    /// the inverter is answering.
     pub published: u64,
     /// Messages waiting in the ring buffer.
     pub buffered: usize,
@@ -409,10 +412,16 @@ impl<B: Board> Engine<B> {
             && requests < MAX_REQUESTS_PER_TICK
         {
             let request = identity_request(self.config.units);
-            if let Read::Data(bytes) = self.link.read(&mut self.transport, &self.clock, &request) {
-                self.link.identity_read();
-                self.save_serial(&bytes);
-                data[block::IDENTITY] = Some(bytes);
+            match self.link.read(&mut self.transport, &self.clock, &request) {
+                Read::Data(bytes) => {
+                    self.link.identity_read();
+                    self.save_serial(&bytes);
+                    data[block::IDENTITY] = Some(bytes);
+                }
+                // Refused: asking again on this connection won't help, and
+                // would add a fourth request to every tick.
+                Read::Refused(_) => self.link.identity_read(),
+                Read::Down => {}
             }
         }
         let end = self.clock.monotonic_ms();

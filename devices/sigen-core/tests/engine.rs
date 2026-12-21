@@ -660,3 +660,30 @@ fn the_configured_endpoint_is_only_loopback_in_tests() {
     }));
     assert!(result.is_err());
 }
+
+#[test]
+fn status_shows_no_data_while_the_inverter_has_never_answered() {
+    let mut bench = Bench::new();
+    bench.net.device(1).go_down();
+    bench.run_for(60_000);
+    let status = bench.engine.status();
+    assert!(status.polling);
+    assert_eq!(status.last_data_ms, None);
+}
+
+#[test]
+fn a_refused_identity_read_is_not_retried_on_every_tick() {
+    let mut bench = Bench::new();
+    // A device that answers exception 2 for the identity span.
+    bench.net.device(1).update(|image| {
+        image.refuse_identity();
+    });
+    bench.run_for(10_000);
+    let identity = bench
+        .net
+        .requests()
+        .iter()
+        .filter(|r| r.address == 30500)
+        .count();
+    assert_eq!(identity, 1);
+}

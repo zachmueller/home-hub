@@ -581,8 +581,10 @@ The note gives the timings. These are the details it leaves open:
   retried, and the rest of the tick is skipped, so a dead host costs one
   timeout per tick, not one per block.
 - **Reconnect backoff** doubles from 1s to 30s, counted from the start of the
-  failed attempt. Measured from the start, the 30s cap can't push a probe
-  past its 30s slot.
+  failed attempt. It only applies before degraded mode starts. After that the
+  probe schedule is the limit: with the backoff at its 30s cap, a probe whose
+  tick started a few milliseconds earlier than the last one was being
+  refused, so about half the probes were skipped (found in review).
 - **The identity block** is read after every connect, on the first tick with
   fewer than 4 requests, so it never makes a fifth. Recycles and adoptions
   count as connects, as the note asks ("after every Modbus reconnect").
@@ -637,6 +639,10 @@ the watchdog, and passes MQTT events in. Details the note leaves open:
   can't be mistaken for a reset.
 - **A rediscovery sweep blocks the loop** for as long as it takes, so WP7's
   watchdog timeout, or its scanner, has to allow for it.
-- **`Engine::status()`** reports when data last arrived and how many
-  messages have been published, which is what WP7 needs to decide when to
-  mark a new OTA image valid. The decision itself is WP7's.
+- **`Engine::status()`** reports when data last arrived from the inverter
+  (`None` until it first does) and how many messages have been published,
+  which is what WP7 needs to decide when to mark a new OTA image valid. The
+  published count includes messages with only the firmware's own values, so
+  it doesn't prove the inverter is answering. The decision itself is WP7's.
+- **A refused identity read isn't retried** until the next connect, so it
+  can't add a fourth request to every tick.

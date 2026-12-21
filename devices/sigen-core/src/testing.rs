@@ -23,12 +23,14 @@ use crate::regmap::{Dtype, Register};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegisterImage {
     blocks: Vec<Vec<u8>>,
+    refused: Vec<bool>,
 }
 
 impl Default for RegisterImage {
     fn default() -> Self {
         Self {
             blocks: BLOCKS.iter().map(|b| vec![0; b.len_bytes()]).collect(),
+            refused: vec![false; BLOCKS.len()],
         }
     }
 }
@@ -64,7 +66,14 @@ impl RegisterImage {
                     && b.address == address
                     && b.count == count
             })
+            .filter(|&index| !self.refused[index])
             .map(|index| self.block(index))
+    }
+
+    /// Makes a fake answer the identity block with an exception.
+    pub fn refuse_identity(&mut self) -> &mut Self {
+        self.refused[crate::plan::block::IDENTITY] = true;
+        self
     }
 
     fn field(sensor_id: &str) -> &'static Field {

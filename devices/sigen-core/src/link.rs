@@ -3,7 +3,9 @@
 //!
 //! - **Reconnect backoff.** A dropped connection is reopened at once. Each
 //!   failed connect then doubles the wait before the next, from 1s to 30s,
-//!   counted from when the attempt started.
+//!   counted from when the attempt started. In degraded mode the probe
+//!   schedule limits the attempts instead, so a probe is never refused by
+//!   the backoff.
 //! - **Degraded mode** (old `log.py`, FINDINGS 6). After 5s with no data,
 //!   only one block is read, on every 30th tick, instead of every block on
 //!   every tick. That stops a dead host turning into a tight retry loop at a
@@ -149,6 +151,10 @@ pub struct Link {
     client: Client,
     timings: Timings,
     backoff: Backoff,
+    /// When data last arrived, or when polling started: what the degrade
+    /// and rediscovery timers count from.
+    dead_since_ms: Option<u64>,
+    /// When data last arrived. `None` until it first does.
     last_data_ms: Option<u64>,
     degraded: bool,
     last_scan_ms: Option<u64>,
@@ -167,6 +173,7 @@ impl Link {
             client: Client::new(endpoint, timings.socket_timeout_ms),
             backoff: Backoff::new(timings.backoff_initial_ms, timings.backoff_max_ms),
             timings,
+            dead_since_ms: None,
             last_data_ms: None,
             degraded: false,
             last_scan_ms: None,
@@ -194,7 +201,7 @@ impl Link {
         self.degraded
     }
 
-    /// When data last arrived (or polling started).
+    /// When data last arrived from the inverter, or `None` if it never has.
     pub fn last_data_ms(&self) -> Option<u64> {
         self.last_data_ms
     }
@@ -224,7 +231,7 @@ impl Link {
     /// Call at the start of each tick. Recycles a connection that's an hour
     /// old.
     pub fn start_tick(&mut self, now_ms: u64, transport: &mut impl Transport) {
-        self.last_data_ms.get_or_insert(now_ms);
+        self.dead_since_ms.get_or_insert(now_ms);
         self.connected_this_tick = false;
         let recycle = self.timings.recycle_after_ms;
         // No connection, nothing to recycle (FINDINGS 42).
@@ -255,7 +262,10 @@ impl Link {
 
     fn try_connect(&mut self, transport: &mut impl Transport, clock: &impl Clock) -> bool {
         let now = clock.monotonic_ms();
-        if !self.backoff.ready(now) {
+        // A probe is already limited to one every 30 ticks. Letting the
+        // backoff refuse one too would only skip probes whose tick ran a
+        // few milliseconds early relative to the last.
+        if !self.degraded && !self.backoff.ready(now) {
             return false;
         }
         match self.client.connect(transport, now) {
@@ -321,13 +331,14 @@ impl Link {
     pub fn end_tick(&mut self, now_ms: u64, scheduled: bool, got_data: bool) {
         if got_data {
             if self.degraded {
-                let dead_s = self.last_data_ms.map_or(0, |t| now_ms.saturating_sub(t)) / 1000;
+                let dead_s = self.dead_since_ms.map_or(0, |t| now_ms.saturating_sub(t)) / 1000;
                 log::warn!("the inverter is answering again after {dead_s}s");
             }
             self.degraded = false;
+            self.dead_since_ms = Some(now_ms);
             self.last_data_ms = Some(now_ms);
         } else if scheduled && !self.degraded {
-            let since = self.last_data_ms.unwrap_or(now_ms);
+            let since = self.dead_since_ms.unwrap_or(now_ms);
             if now_ms.saturating_sub(since) >= self.timings.degrade_after_ms {
                 self.degraded = true;
                 log::warn!(
@@ -342,7 +353,7 @@ impl Link {
     /// Whether a rediscovery sweep is due: degraded for long enough, and
     /// none in the last 10 minutes.
     pub fn rediscovery_due(&self, now_ms: u64) -> bool {
-        let dead_for = self.last_data_ms.map_or(0, |t| now_ms.saturating_sub(t));
+        let dead_for = self.dead_since_ms.map_or(0, |t| now_ms.saturating_sub(t));
         self.degraded
             && dead_for >= self.timings.rediscover_after_ms
             && self
@@ -516,6 +527,45 @@ mod tests {
         assert_eq!(tick(&mut link, &clock, &mut net, 120), Some(true));
         assert!(!link.is_degraded());
         assert_eq!(link.mode(121), Mode::Normal);
+    }
+
+    #[test]
+    fn a_probe_a_little_early_is_not_refused_by_the_backoff() {
+        let (clock, mut net, mut link) = setup();
+        link.start_tick(0, &mut net);
+        link.read(&mut net, &clock, &LIVE);
+        net.device(1).go_down();
+        // Probes that start 5ms, then 3ms, after their due time, as a real
+        // loop's sleep granularity would, long enough for the backoff to cap.
+        let mut tried = 0;
+        for k in 1..=40u64 {
+            let start = k * 30_000 + if k % 2 == 0 { 3 } else { 5 };
+            clock.set(start);
+            link.start_tick(start, &mut net);
+            link.end_tick(start, true, false);
+            if link.mode(k * 30) == Mode::Probe {
+                let before = net.connect_attempts().len();
+                link.read(&mut net, &clock, &LIVE);
+                tried += usize::from(net.connect_attempts().len() > before);
+            }
+        }
+        // Every probe connects. Under the backoff alone, about half of them
+        // were refused once it reached its 30s cap.
+        assert_eq!(tried, 40);
+    }
+
+    #[test]
+    fn last_data_is_none_until_data_arrives() {
+        let (clock, mut net, mut link) = setup();
+        net.device(1).go_down();
+        for n in 0..10 {
+            tick(&mut link, &clock, &mut net, n);
+        }
+        assert!(link.is_degraded());
+        assert_eq!(link.last_data_ms(), None);
+        net.device(1).come_up();
+        tick(&mut link, &clock, &mut net, 30);
+        assert_eq!(link.last_data_ms(), Some(30_000));
     }
 
     #[test]
