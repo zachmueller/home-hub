@@ -6,6 +6,7 @@ members = [
     "router",
     "telemetry-spec",
     "tools/acl-gen",
+    "tools/fake-modbus",
     "tools/sigen-archive",
     "tools/migrate",
 ]

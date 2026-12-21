@@ -718,3 +718,31 @@ shouldn't carry.
   synced day into `../data/decode-py/` (published fields only, to keep the
   files small) and compares every record. On the first three days that was
   110,000 records and 7.1 million values, all in agreement.
+
+## 40. `fake-modbus` (WP6)
+
+- **It answers only the block plan.** FC3 and FC4 reads that match one of
+  `sigen-core`'s blocks exactly (unit, function, address and count) get
+  data. Any other span or unit gets exception 2, as the device answers a
+  misaligned span, and every other function code gets exception 1. It
+  can't be written to.
+- **Replay** serves the archive from a chosen start at a chosen speed. A
+  read gets each block as it was last read at or before that moment of
+  archive time, so a slow block holds its value between reads. Where the
+  archive has no data (an empty probe record, or no record for 10s because
+  the old logger was down) it answers nothing, so replaying an outage looks
+  like one. At the end it goes silent, or starts again with `--loop`.
+- **Fixed** serves every register as its own address, like the old repo's
+  `FakeModbus`, or zeros, with `--set` for chosen fields.
+  `RegisterImage::address_pattern` in `sigen_core::testing` builds it.
+- **The identity is fake by default** (`TEST0000000001`), even in a
+  replay, so the real serial doesn't end up in test output or the dev
+  database. `--identity-from-manifest` uses the archive's.
+- **Faults are switched while it runs**, through `Control` in tests or a
+  control port on loopback (one command a line: `stall`, `resume`, `delay
+  <ms>`, `all-ones on|off`, `drop`, `status`). A stall accepts connections
+  and requests and answers nothing, which is how the device hung in
+  FINDINGS 6.
+- **It listens on `127.0.0.1:15020`** by default, with the control port one
+  above. `--bind` can name another address, with a warning: the on-device
+  bench checks (WP8) need the ESP32 to reach it over the LAN.

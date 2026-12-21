@@ -42,9 +42,28 @@ impl RegisterImage {
         Self::default()
     }
 
+    /// Every register reads as its own address (the low 16 bits), as in
+    /// the old logger's offline fake. A field read from the wrong offset
+    /// then shows up as a wrong number, not a plausible one.
+    pub fn address_pattern() -> Self {
+        let mut image = Self::new();
+        for (index, block) in BLOCKS.iter().enumerate() {
+            let bytes = image.block_mut(index);
+            for (i, register) in bytes.chunks_exact_mut(2).enumerate() {
+                register.copy_from_slice(&(block.address + i as u16).to_be_bytes());
+            }
+        }
+        image
+    }
+
     /// The bytes block `index` reads.
     pub fn block(&self, index: usize) -> &[u8] {
         &self.blocks[index]
+    }
+
+    /// The bytes block `index` reads, to change.
+    pub fn block_mut(&mut self, index: usize) -> &mut [u8] {
+        &mut self.blocks[index]
     }
 
     /// The block a read of `count` registers at `address` from `unit`
@@ -672,6 +691,20 @@ mod tests {
         );
         image.set_no_value("battery_soc_pct");
         assert_eq!(value(&image, "battery_soc_pct"), None);
+    }
+
+    #[test]
+    fn the_address_pattern_reads_each_register_as_its_address() {
+        let image = RegisterImage::address_pattern();
+        let soc = by_sensor_id("battery_soc_pct").unwrap();
+        // plant_ess_soc is register 30014, gain 10.
+        assert_eq!(
+            value(&image, "battery_soc_pct"),
+            Some(Value::Number(3001.4))
+        );
+        assert_eq!(soc.register().address, 30014);
+        let config = image.block(block::PLANT_CONFIG);
+        assert_eq!(&config[..2], &40029u16.to_be_bytes());
     }
 
     #[test]

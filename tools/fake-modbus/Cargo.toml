@@ -1,0 +1,15 @@
+[package]
+name = "fake-modbus"
+version = "0.1.0"
+description = "A fake Sigenergy inverter: a Modbus TCP server on loopback that serves archived or fixed register blocks"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+sigen-archive = { path = "../sigen-archive" }
+sigen-core = { path = "../../devices/sigen-core" }

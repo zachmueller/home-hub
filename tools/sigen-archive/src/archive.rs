@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use flate2::read::MultiGzDecoder;
 
 use crate::PLAN_HASH;
@@ -223,6 +223,35 @@ pub fn date_of(unix_s: f64) -> String {
     )
 }
 
+/// Parses `YYYY-MM-DDTHH:MM:SSZ` as Unix seconds.
+pub fn parse_utc(text: &str) -> Result<i64> {
+    let bad = || format!("not a UTC time like 2026-10-18T01:00:00Z: {text}");
+    let b = text.as_bytes();
+    ensure!(
+        b.len() == 20
+            && b[4] == b'-'
+            && b[7] == b'-'
+            && b[10] == b'T'
+            && b[13] == b':'
+            && b[16] == b':'
+            && b[19] == b'Z',
+        bad()
+    );
+    let num =
+        |range: std::ops::Range<usize>| -> Result<u32> { text[range].parse().with_context(bad) };
+    let date = time::Date::from_calendar_date(
+        num(0..4)? as i32,
+        time::Month::try_from(num(5..7)? as u8).with_context(bad)?,
+        num(8..10)? as u8,
+    )
+    .with_context(bad)?;
+    let clock = time::Time::from_hms(num(11..13)? as u8, num(14..16)? as u8, num(17..19)? as u8)
+        .with_context(bad)?;
+    Ok(time::PrimitiveDateTime::new(date, clock)
+        .assume_utc()
+        .unix_timestamp())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +283,13 @@ mod tests {
         let f = DataFile::parse(Path::new("sigen-20261018T005344-92297987.bin.gz")).unwrap();
         let error = f.records(&manifest).err().unwrap().to_string();
         assert!(error.contains("file plan 92297987"), "{error}");
+    }
+
+    #[test]
+    fn utc_times_are_parsed() {
+        assert_eq!(parse_utc("2026-12-19T01:40:00Z").unwrap(), 1_797_644_400);
+        assert!(parse_utc("2026-12-19T01:40:00").is_err());
+        assert!(parse_utc("2026-13-19T01:40:00Z").is_err());
     }
 
     #[test]

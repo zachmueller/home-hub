@@ -29,7 +29,7 @@ pub mod fixture;
 pub mod manifest;
 pub mod record;
 
-pub use archive::{Archive, DataFile};
+pub use archive::{Archive, DataFile, parse_utc};
 pub use manifest::{Identity, Manifest};
 pub use record::{Record, Records};
 

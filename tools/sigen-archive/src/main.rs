@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail, ensure};
-use sigen_archive::{Archive, PLAN_HASH, fixture};
+use sigen_archive::{Archive, PLAN_HASH, fixture, parse_utc};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -71,35 +71,6 @@ fn summary(dir: &Path, dates: &[String]) -> Result<()> {
         );
     }
     Ok(())
-}
-
-/// Parses `YYYY-MM-DDTHH:MM:SSZ` as Unix seconds.
-fn parse_utc(text: &str) -> Result<i64> {
-    let bad = || format!("not a UTC time like 2026-10-18T01:00:00Z: {text}");
-    let b = text.as_bytes();
-    ensure!(
-        b.len() == 20
-            && b[4] == b'-'
-            && b[7] == b'-'
-            && b[10] == b'T'
-            && b[13] == b':'
-            && b[16] == b':'
-            && b[19] == b'Z',
-        bad()
-    );
-    let num =
-        |range: std::ops::Range<usize>| -> Result<u32> { text[range].parse().with_context(bad) };
-    let date = time::Date::from_calendar_date(
-        num(0..4)? as i32,
-        time::Month::try_from(num(5..7)? as u8).with_context(bad)?,
-        num(8..10)? as u8,
-    )
-    .with_context(bad)?;
-    let clock = time::Time::from_hms(num(11..13)? as u8, num(14..16)? as u8, num(17..19)? as u8)
-        .with_context(bad)?;
-    Ok(time::PrimitiveDateTime::new(date, clock)
-        .assume_utc()
-        .unix_timestamp())
 }
 
 fn fixture(dir: &Path, start: &str, minutes: &str, out: &Path) -> Result<()> {
