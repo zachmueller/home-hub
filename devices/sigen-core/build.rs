@@ -166,9 +166,9 @@ fn main() {
 
     let registers = decode_table(&regmap);
     let mut out = String::new();
-    write_blocks(&mut out);
-    write_registers(&mut out, &registers);
-    write_fields(&mut out, &registers, &fields.field);
+    emit_blocks(&mut out);
+    emit_registers(&mut out, &registers);
+    emit_fields(&mut out, &registers, &fields.field);
 
     let path = Path::new(&env::var("OUT_DIR").unwrap()).join("tables.rs");
     fs::write(path, out).unwrap();
@@ -273,7 +273,7 @@ fn unit_path(unit: Unit) -> &'static str {
     }
 }
 
-fn write_blocks(out: &mut String) {
+fn emit_blocks(out: &mut String) {
     writeln!(
         out,
         "/// The block plan: every Modbus read the firmware makes. The old logger's\n\
@@ -326,7 +326,7 @@ fn dtype_path(dtype: &str) -> &'static str {
     }
 }
 
-fn write_registers(out: &mut String, registers: &[Register<'_>]) {
+fn emit_registers(out: &mut String, registers: &[Register<'_>]) {
     writeln!(
         out,
         "/// The decode table: every readable register inside a block, generated\n\
@@ -365,7 +365,7 @@ fn is_snake_case(id: &str) -> bool {
     }) && id.starts_with(|c: char| c.is_ascii_lowercase())
 }
 
-fn write_fields(out: &mut String, registers: &[Register<'_>], rows: &[FieldRow]) {
+fn emit_fields(out: &mut String, registers: &[Register<'_>], rows: &[FieldRow]) {
     let mut sensor_ids = BTreeSet::new();
     let mut keys = BTreeSet::new();
     writeln!(

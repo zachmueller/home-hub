@@ -501,3 +501,25 @@ labels.
 what a change to `fields.toml` does to it, and a tool that isn't Rust can
 read it without building anything. Rust tools (the history import) can use
 `sigen_core::fields::FIELDS` directly.
+
+## 33. The Modbus client (WP5)
+
+- **Any failure but an exception closes the connection**: a timeout, a
+  socket error, or a response with the wrong transaction ID, unit, function
+  or length. After a timeout the late reply could still arrive, and a fresh
+  connection is the only way to be sure it isn't taken as the answer to the
+  next request. So a mismatched transaction ID isn't skipped and read past:
+  it means the stream can't be trusted. An exception (such as 2, for a
+  misaligned span) leaves the connection open, as in `lib.py`.
+- **The client doesn't own the socket, and doesn't reconnect by itself.**
+  The state machines around it decide when to, with backoff, and
+  rediscovery uses the same transport to try other hosts.
+- **What the "no write function code" test looks for.** The plan asks for a
+  test that fails if 5, 6, 15, 16, 22 or 23 appears anywhere in the crate's
+  source. A decimal 5 or 16 is everywhere in ordinary code, so it looks for
+  the forms a function code would take: a hex literal or `\x` escape with
+  one of those values, the decimal value right after `fc` or "function
+  code", a write function's name (`write_single`, `WriteMultiple` and so
+  on), and a `FunctionCode` variant other than 3 or 4. It also covers 21
+  (write file record). The structural guarantee is that a request can only
+  be built from `FunctionCode`, which has the two read variants.
