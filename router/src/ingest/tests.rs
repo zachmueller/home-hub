@@ -444,6 +444,24 @@ fn a_retained_command_is_rejected_even_if_it_is_otherwise_good() {
 }
 
 #[test]
+fn an_empty_payload_on_a_command_topic_is_not_a_command() {
+    // That's how a retained message is cleared.
+    let mut f = fixture();
+    for topic in [
+        "ha/sigen_inverter/set",
+        "cmd/sigen_inverter/ota",
+        "cmd/hp_living_room/set_mode",
+        "ha/garden_sensor/set",
+    ] {
+        assert!(f.handle(topic, "").is_empty());
+        assert!(f.handle_retained(topic, "").is_empty());
+    }
+    let ops = f.ops();
+    assert!(ops.commands.is_empty() && ops.rejected.is_empty());
+    assert_eq!(f.rejected_count(), 0);
+}
+
+#[test]
 fn ha_set_is_only_for_guarded_devices() {
     let mut f = fixture();
     assert!(f.handle("ha/hp_living_room/set", &good_ota()).is_empty());

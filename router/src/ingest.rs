@@ -109,6 +109,11 @@ impl Ingest {
             Ok(Topic::TelemetryAvailability(device_id)) => {
                 self.availability(device_id, topic, payload, now_ms, &mut out);
             }
+            // An empty payload on a command topic is how a retained message
+            // is cleared. It can't be a command, so there's nothing to log.
+            Ok(Topic::HaSet(_) | Topic::Command { .. }) if payload.is_empty() => {
+                debug!(topic, "ignoring an empty payload on a command topic");
+            }
             Ok(Topic::HaSet(device_id)) => {
                 self.ha_set(device_id, topic, payload, retained, now_ms, &mut out);
             }

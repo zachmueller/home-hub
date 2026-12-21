@@ -55,5 +55,5 @@ dev-ps: ## Show the dev stack's containers
 test-db: ## Database tests: run the migrations on a fresh container (needs Docker)
 	$(CARGO) test -p migrate --test fresh_database -- --ignored
 
-test-integration: ## Router integration tests against the dev stack (WP3)
-	@echo "test-integration: not built yet, it arrives with WP3" >&2; exit 1
+test-integration: dev-up ## Router integration tests against the dev stack (needs Docker)
+	$(WITH_ENV) $(CARGO) test -p router --test integration -- --ignored --test-threads=1
