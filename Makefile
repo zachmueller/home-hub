@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: archive-sync help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
+.PHONY: archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -46,6 +46,13 @@ DAYS ?=
 
 archive-sync: .env ## Copy days of the old S3 archive to ../data/sigen-archive (DAYS="20261018 202611")
 	tools/sigen-archive/sync.sh $(DAYS)
+
+golden-fixtures: ## Cut the golden test fixtures again, and decode them with the old decode.py
+	tools/sigen-archive/decode-py.sh fixtures
+
+test-golden: ## Check sigen-core against the old decode.py over every synced day (needs the archive)
+	tools/sigen-archive/decode-py.sh days
+	$(CARGO) test -p sigen-archive --test golden -- --ignored
 
 # --- Broker access rules -----------------------------------------------------
 

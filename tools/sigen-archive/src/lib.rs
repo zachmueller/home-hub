@@ -25,6 +25,7 @@
 //! manifest's: a different plan changes where every field sits.
 
 pub mod archive;
+pub mod fixture;
 pub mod manifest;
 pub mod record;
 

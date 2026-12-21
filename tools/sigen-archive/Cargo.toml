@@ -18,3 +18,7 @@ sha1_smol = "1"
 sigen-core = { path = "../../devices/sigen-core" }
 time = { version = "0.3", default-features = false, features = ["std"] }
 
+[dev-dependencies]
+# decode.py writes floats in their shortest exact form. Without this,
+# serde_json can parse them one bit off.
+serde_json = { version = "1", features = ["float_roundtrip"] }

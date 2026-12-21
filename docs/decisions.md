@@ -692,3 +692,29 @@ shouldn't carry.
   `error` instead of the model, serial and firmware (the old logger
   restarted during an outage, FINDINGS 22), and 2026-09-04 has a device
   outage of about 16 hours. The import has to cope with both.
+
+## 39. The golden tests (WP6)
+
+- **Two committed fixtures**, each 6 minutes, cut by `sigen-archive
+  fixture`: a sunny midday on 2026-10-18 (every block, PV near 10kW) and
+  the start of the 2026-09-04 outage (empty probe records, then data
+  again). `make golden-fixtures` cuts them again, byte for byte.
+- **What's anonymised:** the manifest's `host` becomes `null` and its
+  identity strings become `TEST MODEL`, `TEST0000000001` and `TEST-FW-1`.
+  An identity `error` keeps its key and loses its message. The archived
+  blocks hold no identity or text, so the records are copied unchanged. A
+  test checks the committed manifests.
+- **The expected output is `decode.py --all --format jsonl`**, gzipped,
+  committed beside each fixture. The test compares every register
+  `decode.py` reads (in the register map's units) as well as every
+  published field (in published units), so it checks the whole decode
+  table and not only the rename table. Missing values must match too.
+- **Numbers agree to within one unit in the last place**: `decode.py`'s
+  `raw / gain` times the unit factor, against `sigen-core`'s
+  `raw × factor / gain` (decision 31). The expected output is parsed with
+  `serde_json`'s `float_roundtrip`, without which it can be a bit off
+  itself.
+- **The whole-day check** (`make test-golden`) runs `decode.py` over every
+  synced day into `../data/decode-py/` (published fields only, to keep the
+  files small) and compares every record. On the first three days that was
+  110,000 records and 7.1 million values, all in agreement.

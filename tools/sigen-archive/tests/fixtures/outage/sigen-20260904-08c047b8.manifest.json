@@ -1,0 +1,99 @@
+{
+  "blocks": [
+    {
+      "addr": 30000,
+      "bytes": 248,
+      "count": 124,
+      "fc": 4,
+      "index": 0,
+      "label": "plant_live",
+      "offset_s": 0,
+      "payload_offset_if_present": 0,
+      "period_s": 2,
+      "unit": 247
+    },
+    {
+      "addr": 30200,
+      "bytes": 174,
+      "count": 87,
+      "fc": 4,
+      "index": 1,
+      "label": "plant_energy",
+      "offset_s": 0,
+      "payload_offset_if_present": 248,
+      "period_s": 2,
+      "unit": 247
+    },
+    {
+      "addr": 31000,
+      "bytes": 212,
+      "count": 106,
+      "fc": 4,
+      "index": 2,
+      "label": "inv_ac_dc",
+      "offset_s": 0,
+      "payload_offset_if_present": 422,
+      "period_s": 2,
+      "unit": 1
+    },
+    {
+      "addr": 30540,
+      "bytes": 168,
+      "count": 84,
+      "fc": 4,
+      "index": 3,
+      "label": "inv_battery",
+      "offset_s": 11,
+      "payload_offset_if_present": 634,
+      "period_s": 60,
+      "unit": 1
+    },
+    {
+      "addr": 31509,
+      "bytes": 8,
+      "count": 4,
+      "fc": 4,
+      "index": 4,
+      "label": "inv_pv_energy",
+      "offset_s": 41,
+      "payload_offset_if_present": 802,
+      "period_s": 60,
+      "unit": 1
+    },
+    {
+      "addr": 40029,
+      "bytes": 80,
+      "count": 40,
+      "fc": 3,
+      "index": 5,
+      "label": "plant_config",
+      "offset_s": 21,
+      "payload_offset_if_present": 810,
+      "period_s": 300,
+      "unit": 247
+    }
+  ],
+  "device": {
+    "error": "removed from the fixture"
+  },
+  "fast_period_s": 2,
+  "format": "sigen-raw-1",
+  "host": null,
+  "plan_hash": "08c047b8",
+  "port": 502,
+  "record": {
+    "header_fields": [
+      "host_epoch_f64",
+      "present_block_bitmask_u16",
+      "latency_ms_u16"
+    ],
+    "header_struct": ">dHH",
+    "note": "Payload is the raw bytes of each present block in block-index order. Record length = header + sum(bytes of set bits), so a reader derives length from the bitmask."
+  },
+  "regmap": {
+    "conventions": "gain is a DIVISOR: value = raw / gain. 'ro' = input registers (FC4); 'rw' = holding (FC3); 'wo' = write-only, never read.",
+    "generated_by": "scripts/sigen_regmap_gen.py",
+    "source": "TypQxQ/Sigenergy-Local-Modbus @ main custom_components/sigen/modbusregisterdefinitions.py"
+  },
+  "started_at": "2026-08-14T12:28:30+1200"
+}
