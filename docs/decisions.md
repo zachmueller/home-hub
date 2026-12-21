@@ -893,3 +893,25 @@ and 10.5% of the live one (`docs/sizing.md`), so it stays and there's no
 migration. It's also what serves the time-range reads of the open chunk
 that the continuous aggregates' refresh and real-time aggregation make
 every few minutes, which the unique `(series_id, time DESC)` index can't.
+
+## 47. Answers to WP6's follow-up questions (2026-12-21)
+
+Zach answered four questions raised at the end of WP6:
+
+- **The medium fields stay at the archive's 0.5Hz** in the history import
+  (decision 43), as the build plan says. `--medium 10s` is there if that
+  changes.
+- **The hub's import starts at the archive's first day, 2026-08-14**, not
+  2026-09-11. The decommission and store notes now say the archive starts
+  there.
+- **The spec's example firmware string stays.** `V100R001C22SPC116` in the
+  spec's example payload (and the tests that use it) is the inverter's
+  real firmware version, but a firmware build is shared by every unit on
+  that release, so it isn't treated as identifying. Serial numbers,
+  addresses and the rest of the identity are still kept out.
+- **`readings_1m` compression was measured in dev first** (`docs/sizing.md`):
+  23 to 1 with the raw table's `segmentby`, and the import still works
+  over it. Whether to add a migration is still open.
+
+The store note's Migration section now matches decision 45, and its Sizing
+section has WP6's measured figures beside the estimates.

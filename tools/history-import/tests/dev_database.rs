@@ -2,6 +2,14 @@
 //!
 //! It imports the sunny fixture under a device ID of its own, so it can't
 //! mix with real imported history, checks what arrived, and deletes it.
+//!
+//! Its `series` rows are kept for the next run. Deleting a series row makes
+//! Postgres check every chunk for readings that still refer to it, which
+//! takes minutes once the archive is imported and compressed.
+//!
+//! Every query is bounded to the fixture's day. With the archive imported
+//! and compressed, a query that picks rows by joining to `series` without a
+//! time bound decompresses every chunk.
 
 use std::path::Path;
 use std::process::Command;
@@ -61,12 +69,31 @@ async fn the_fixture_imports_once_and_only_before_the_cutover() {
         .await
         .unwrap();
     tokio::spawn(connection);
+    // By literal series IDs and the fixture's day, so that TimescaleDB only
+    // opens the matching batches of compressed chunks. A subquery makes it
+    // decompress every chunk, which fails once the archive is imported.
     let clean = || async {
+        let ids: Vec<String> = owner
+            .query(
+                "SELECT series_id FROM series WHERE device_id = $1",
+                &[&DEVICE],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get::<_, i32>(0).to_string())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        // The series rows stay: see the module docs.
+        let ids = ids.join(", ");
         owner
             .batch_execute(&format!(
-                "DELETE FROM sensor_readings WHERE series_id IN (SELECT series_id FROM series WHERE device_id = '{DEVICE}');
-                 DELETE FROM sensor_text WHERE series_id IN (SELECT series_id FROM series WHERE device_id = '{DEVICE}');
-                 DELETE FROM series WHERE device_id = '{DEVICE}';"
+                "DELETE FROM sensor_readings WHERE series_id IN ({ids})
+                   AND time >= '2026-10-17' AND time < '2026-10-18';
+                 DELETE FROM sensor_text WHERE series_id IN ({ids})
+                   AND time >= '2026-10-17' AND time < '2026-10-18';"
             ))
             .await
             .unwrap();
@@ -81,14 +108,16 @@ async fn the_fixture_imports_once_and_only_before_the_cutover() {
     let row = owner
         .query_one(
             "SELECT count(*), max(r.time) < '2026-10-17T23:03:00Z', min(r.time) >= '2026-10-17T23:00:00Z'
-             FROM sensor_readings r JOIN series s USING (series_id) WHERE s.device_id = $1",
+             FROM sensor_readings r JOIN series s USING (series_id)
+             WHERE s.device_id = $1 AND r.time >= '2026-10-17' AND r.time < '2026-10-18'",
             &[&DEVICE],
         )
         .await
         .unwrap();
     let texts: i64 = owner
         .query_one(
-            "SELECT count(*) FROM sensor_text t JOIN series s USING (series_id) WHERE s.device_id = $1",
+            "SELECT count(*) FROM sensor_text t JOIN series s USING (series_id)
+             WHERE s.device_id = $1 AND t.time >= '2026-10-17' AND t.time < '2026-10-18'",
             &[&DEVICE],
         )
         .await
@@ -121,7 +150,8 @@ async fn the_fixture_imports_once_and_only_before_the_cutover() {
     let serial: String = owner
         .query_one(
             "SELECT t.value FROM sensor_text t JOIN series s USING (series_id)
-             WHERE s.device_id = $1 AND s.sensor_id = 'serial_number'",
+             WHERE s.device_id = $1 AND s.sensor_id = 'serial_number'
+               AND t.time >= '2026-10-17' AND t.time < '2026-10-18'",
             &[&DEVICE],
         )
         .await
@@ -133,7 +163,7 @@ async fn the_fixture_imports_once_and_only_before_the_cutover() {
     let in_1m: i64 = owner
         .query_one(
             "SELECT coalesce(sum(m.count), 0)::bigint FROM readings_1m m JOIN series s USING (series_id)
-             WHERE s.device_id = $1",
+             WHERE s.device_id = $1 AND m.bucket >= '2026-10-17' AND m.bucket < '2026-10-18'",
             &[&DEVICE],
         )
         .await

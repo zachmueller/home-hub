@@ -150,10 +150,50 @@ was imported, one UTC day at a time, in about 14 seconds a day:
   times the compressed `sensor_readings`. The store note says to compress
   the aggregates "if their size starts to matter". At about 3.6GB a year
   for the inverter alone it still fits the disk for decades, but it's the
-  largest table. Compressing it would be a new migration and a policy:
-  that's for Zach to decide, and nothing has been changed.
+  largest table. It was measured compressed in dev (below), and there's no
+  migration yet.
 - `make test-golden` checked every one of the 5.95 million records against
   `decode.py`, and all agree.
+
+### Compressing `readings_1m`, tried in dev
+
+Compression was turned on for `readings_1m` in the dev database, its 13
+chunks older than 2026-12-13 (10 days each, about 125 days of history)
+compressed, measured, and then decompressed and turned off again, so dev
+still matches the migrations.
+
+| Settings | Before | After | Ratio |
+|---|---|---|---|
+| TimescaleDB's defaults (no `segmentby`, ordered by `bucket, series_id`) | 1,189MB | 163MB | 7.3 |
+| `segmentby = 'series_id'`, `orderby = 'bucket DESC'`, as for the raw table | 1,230MB | 53MB | 23.1 |
+
+- With the raw table's settings it's about **0.4MB a day instead of
+  9.8MB**, so about 150MB a year for the inverter instead of 3.6GB.
+- **Reading it is still quick**: a month of one sensor (44,640 rows) from
+  compressed chunks took 49ms.
+- **The history import still works over compressed aggregate chunks.** A
+  whole day's import (992,000 rows) took 15.5s, against about 14s before,
+  and its refresh wrote the right counts into the compressed chunk.
+  `make test-import` passes against it too.
+- **A policy is accepted at any age**, even 2 days, inside the refresh
+  policy's 3-day window, so the migration has to choose the age itself.
+  The aggregate's chunks are 10 days long, and a chunk is only compressed
+  once all of it is older than the policy's age.
+
+### Working with the compressed archive
+
+Two things the import's test ran into once all 130 days were compressed:
+
+- **Bound every query by time.** A query that picks rows by joining to
+  `series` (`WHERE s.device_id = …`) without a time range can't tell which
+  compressed batches to skip, so it decompresses every chunk. A `DELETE`
+  written that way stopped at TimescaleDB's limit of 100,000 decompressed
+  rows a statement, after decompressing all 127 million (3½ minutes).
+  Grafana's `$__timeFilter` bounds its queries.
+- **Deleting a `series` row takes minutes**: the foreign key from
+  `sensor_readings` makes Postgres check every chunk for rows that still
+  refer to it (3 minutes for 55 rows). Renaming a series is an `UPDATE`,
+  which doesn't need that check.
 
 ### How to repeat it
 
@@ -188,7 +228,7 @@ the per-tier figures were taken.
 
 - Everything again on the Pi, after the cutover (WP8), including the real
   1Hz data's compression.
-- Whether to compress `readings_1m` (see above).
+- Whether to compress `readings_1m`: measured above, decision still open.
 
 
 ## The Pi's stack, idle (WP4, 2026-12-21)
