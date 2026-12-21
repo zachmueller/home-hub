@@ -143,3 +143,27 @@ automation:
             The ESP32 is online but no pv_power_w has arrived for 2 minutes,
             so the inverter probably isn't answering Modbus. Check the
             inverter's wired port and its DHCP reservation.
+
+  # Rediscovery found the inverter at a new address and adopted it (FINDINGS
+  # 43 in the old logger: a lost DHCP lease caused a 14-hour outage). The
+  # reading is the number of adoptions in each 60s health report, so it's 1
+  # in the minute it happens and 0 otherwise. Polling carries on, but only
+  # until the ESP32 reboots: then it goes back to the address saved in NVS.
+  - id: sigen_inverter_address_changed
+    alias: "Inverter: Modbus address changed"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.sigen_inverter_modbus_rediscoveries
+        above: 0
+    actions:
+      - action: script.hub_alert
+        data:
+          alert_id: sigen_inverter_address_changed
+          title: "Inverter: found at a new address"
+          message: >-
+            The ESP32 lost the inverter, searched the network for its serial
+            number and is now polling it at a new address. That address only
+            lasts until the ESP32 reboots. Check the inverter's DHCP
+            reservation, then either restore the old address or save the new
+            one in the ESP32's settings. The new address is the latest
+            modbus_host value in the sensor_text table.

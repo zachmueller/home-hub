@@ -659,7 +659,9 @@ no events. So:
 - **The new address is `modbus_host`** in `states`, sent at boot, after
   each reconnect and when it changes. The adoption is also logged.
 - **`deploy/router.toml` routes it to Home Assistant** with the other health
-  readings (60s, last), so an automation can alert on it. No alert is
-  written yet.
+  readings (60s, last), and the `sigen_inverter_address_changed` automation
+  in `hub_monitoring.yaml` alerts when it's above 0. Text isn't routed to
+  Home Assistant (decision 19), so the alert can't show the new address: it
+  points at `modbus_host` in `sensor_text` instead.
 
 No spec change was needed: it's an ordinary numeric reading.
