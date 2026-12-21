@@ -20,6 +20,14 @@
 //! Home Assistant restarts. Home Assistant doesn't record a state that hasn't
 //! changed, so the throttle still decides how much its recorder stores.
 //!
+//! **A value is only repeated while its readings keep arriving.** Once a
+//! sensor has had no reading for twice its throttle (and at least 30
+//! seconds), it's left out of the object until one arrives. Otherwise every
+//! publish would report its old value again, and Home Assistant couldn't
+//! tell a sensor that has stopped from one that is steady: an alert on "no
+//! `pv_power_w` for 2 minutes" would never fire while anything else on the
+//! device was still reporting.
+//!
 //! Only numeric readings are routed. Text values (the payload's `states`) are
 //! stored but not sent to Home Assistant in V1.
 //!
@@ -42,6 +50,23 @@ struct SensorState {
     last: f64,
     /// When a `change` sensor's value was last sent, for its heartbeat.
     last_sent_ms: Option<i64>,
+    /// When a reading for this sensor last arrived.
+    last_reading_ms: i64,
+    /// How long after that its value may still be repeated.
+    stale_after_ms: i64,
+}
+
+/// The shortest time a value stays in the object without a new reading.
+const MIN_STALE_AFTER_MS: i64 = 30_000;
+
+/// How long a sensor's value may be repeated without a new reading: twice
+/// its throttle, and at least 30 seconds.
+fn stale_after_ms(throttle: Throttle) -> i64 {
+    let throttle_ms = match throttle {
+        Throttle::PassThrough => 0,
+        Throttle::Last(t) | Throttle::Mean(t) | Throttle::Change(t) => t.as_millis() as i64,
+    };
+    (2 * throttle_ms).max(MIN_STALE_AFTER_MS)
 }
 
 #[derive(Debug)]
@@ -98,7 +123,17 @@ impl DeviceState {
         dirty
     }
 
-    fn snapshot(&self) -> Option<String> {
+    /// The object to publish at `now_ms`: every published value whose
+    /// sensor is still reporting.
+    fn snapshot(&mut self, now_ms: i64) -> Option<String> {
+        // Forget the values of sensors that have gone quiet. If one comes
+        // back, it then counts as a change.
+        let sensors = &self.sensors;
+        self.published.retain(|sensor_id, _| {
+            sensors
+                .get(sensor_id)
+                .is_some_and(|sensor| now_ms - sensor.last_reading_ms <= sensor.stale_after_ms)
+        });
         if self.published.is_empty() {
             return None;
         }
@@ -126,6 +161,8 @@ impl HaRouter {
                             count: 0,
                             last: 0.0,
                             last_sent_ms: None,
+                            last_reading_ms: i64::MIN / 2,
+                            stale_after_ms: stale_after_ms(route.throttle),
                         };
                         (sensor_id.clone(), state)
                     })
@@ -175,6 +212,7 @@ impl HaRouter {
             if !value.is_finite() {
                 continue;
             }
+            sensor.last_reading_ms = now_ms;
             match sensor.throttle {
                 Throttle::PassThrough => {
                     device.published.insert(sensor_id.clone(), value);
@@ -195,7 +233,7 @@ impl HaRouter {
                 }
             }
         }
-        if dirty { device.snapshot() } else { None }
+        if dirty { device.snapshot(now_ms) } else { None }
     }
 
     /// Closes the windows that have ended by `now_ms` and fires due
@@ -205,7 +243,7 @@ impl HaRouter {
         let mut due = Vec::new();
         for (device_id, device) in &mut self.devices {
             if device.close_due(now_ms)
-                && let Some(json) = device.snapshot()
+                && let Some(json) = device.snapshot(now_ms)
             {
                 due.push((device_id.clone(), json));
             }
@@ -421,6 +459,65 @@ throttle = "0s"
         let due = router.on_tick(10_000);
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].1, r#"{"grid_power_w":-50.0,"pv_power_w":100.0}"#);
+    }
+
+    #[test]
+    fn a_sensor_whose_readings_stop_drops_out_of_the_object() {
+        // The inverter stops answering at 5s, so pv_power_w stops. The
+        // device itself is fine and keeps publishing something else.
+        let mut router = router();
+        feed(&mut router, 5_000, &[("pv_power_w", 3000.0)]);
+        for second in 6..=60 {
+            let out = feed(&mut router, second * 1_000, &[("grid_import_w", 1.0)]).unwrap();
+            // The 10s window that ended at 10s puts the mean in the object.
+            // It stays for 30s after the last reading (twice the throttle,
+            // at least 30s), and then it's gone: Home Assistant stops
+            // hearing about pv_power_w, which is how it can tell.
+            let has_pv = out.contains("pv_power_w");
+            match second {
+                10..=35 => assert!(has_pv, "at {second}s: {out}"),
+                36.. => assert!(!has_pv, "at {second}s: {out}"),
+                _ => {}
+            }
+        }
+
+        // When readings come back, so does the value.
+        feed(&mut router, 61_000, &[("pv_power_w", 2500.0)]);
+        let out = feed(&mut router, 70_000, &[("grid_import_w", 1.0)]).unwrap();
+        assert_eq!(out, r#"{"grid_import_w":1.0,"pv_power_w":2500.0}"#);
+    }
+
+    #[test]
+    fn a_change_sensor_that_comes_back_with_the_same_value_is_published_again() {
+        let mut router = router();
+        feed(&mut router, 1_000, &[("run_state", 1.0)]);
+        // Nothing for 11 minutes: past twice its 5-minute throttle. The
+        // heartbeat stops vouching for it.
+        assert_eq!(tick(&mut router, 301_000).unwrap(), r#"{"run_state":1.0}"#);
+        assert_eq!(tick(&mut router, 661_000), None);
+        // It comes back unchanged. Home Assistant needs to hear that.
+        assert_eq!(
+            feed(&mut router, 700_000, &[("run_state", 1.0)]).unwrap(),
+            r#"{"run_state":1.0}"#
+        );
+    }
+
+    #[test]
+    fn how_long_a_value_is_repeated_depends_on_its_throttle() {
+        use std::time::Duration;
+        assert_eq!(stale_after_ms(Throttle::PassThrough), 30_000);
+        assert_eq!(
+            stale_after_ms(Throttle::Mean(Duration::from_secs(10))),
+            30_000
+        );
+        assert_eq!(
+            stale_after_ms(Throttle::Last(Duration::from_secs(60))),
+            120_000
+        );
+        assert_eq!(
+            stale_after_ms(Throttle::Change(Duration::from_secs(300))),
+            600_000
+        );
     }
 
     #[test]

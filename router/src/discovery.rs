@@ -51,6 +51,12 @@ fn payload(device: &Device, sensor_id: &SensorId, discovery: &Discovery) -> Valu
 
     set("name", json!(discovery.name));
     set("unique_id", json!(format!("{}_{sensor_id}", device.id)));
+    // A fixed entity ID, so automations and recorder filters can name it:
+    // `sensor.sigen_inverter_pv_power_w`.
+    set(
+        "default_entity_id",
+        json!(entity_id(device, sensor_id, discovery)),
+    );
     set(
         "state_topic",
         json!(Topic::HaState(device.id.clone()).to_string()),
@@ -87,10 +93,21 @@ fn payload(device: &Device, sensor_id: &SensorId, discovery: &Discovery) -> Valu
     if let Some(unit) = &discovery.unit {
         set("unit_of_measurement", json!(unit));
     }
-    if let Some(state_class) = &discovery.state_class {
-        set("state_class", json!(state_class));
+    match &discovery.state_class {
+        Some(state_class) => set("state_class", json!(state_class)),
+        // Every routed value is a number, so say so. Home Assistant only
+        // ignores an empty template result (a sensor that isn't in the state
+        // object yet) for sensors it expects to be numeric.
+        None if !discovery.is_discrete() => set("state_class", json!("measurement")),
+        None => {}
     }
     Value::Object(config)
+}
+
+/// The entity ID Home Assistant should give a sensor:
+/// `<component>.<device_id>_<sensor_id>`.
+pub fn entity_id(device: &Device, sensor_id: &SensorId, discovery: &Discovery) -> String {
+    format!("{}.{}_{sensor_id}", discovery.component, device.id)
 }
 
 fn device_identifier(device_id: &DeviceId) -> String {
@@ -100,8 +117,12 @@ fn device_identifier(device_id: &DeviceId) -> String {
 /// The template that picks this sensor's value out of the device's state
 /// object.
 ///
-/// Each one renders an empty string when the sensor isn't in the object yet,
-/// which Home Assistant ignores, leaving the entity as it was.
+/// Each one leaves the entity as it was when the sensor isn't in the object
+/// yet (for a while after the router restarts, say). For a number or a
+/// boolean that means rendering nothing, which Home Assistant ignores. An
+/// enum has to render one of its options, or Home Assistant logs a warning,
+/// so it renders the entity's current state again, or `None` (unknown) if it
+/// has none yet.
 fn value_template(sensor_id: &SensorId, discovery: &Discovery) -> String {
     let value = format!("value_json.{sensor_id}");
     if discovery.component.as_str() == "binary_sensor" {
@@ -111,7 +132,8 @@ fn value_template(sensor_id: &SensorId, discovery: &Discovery) -> String {
         )
     } else if !discovery.value_labels.is_empty() {
         // Enums arrive as integer codes. A code with no label renders as
-        // `None`, which Home Assistant shows as unknown.
+        // `None`, which Home Assistant shows as unknown. `this` is the
+        // entity's current state.
         let labels: BTreeMap<String, &String> = discovery
             .value_labels
             .iter()
@@ -119,7 +141,10 @@ fn value_template(sensor_id: &SensorId, discovery: &Discovery) -> String {
             .collect();
         let labels = serde_json::to_string(&labels).expect("a map of strings serialises");
         format!(
-            "{{% if {value} is defined %}}{{{{ ({labels}).get({value} | int | string, 'None') }}}}{{% endif %}}"
+            "{{% set labels = {labels} %}}\
+             {{% if {value} is defined %}}{{{{ labels.get({value} | int | string, 'None') }}}}\
+             {{% elif this.state in labels.values() %}}{{{{ this.state }}}}\
+             {{% else %}}None{{% endif %}}"
         )
     } else {
         format!("{{{{ {value} | default('') }}}}")
@@ -185,6 +210,7 @@ grid_sensor_connected = { component = "binary_sensor", device_class = "connectiv
             json!({
                 "name": "PV power",
                 "unique_id": "sigen_inverter_pv_power_w",
+                "default_entity_id": "sensor.sigen_inverter_pv_power_w",
                 "state_topic": "ha/sigen_inverter/state",
                 "availability_topic": "ha/sigen_inverter/availability",
                 "value_template": "{{ value_json.pv_power_w | default('') }}",
@@ -201,14 +227,12 @@ grid_sensor_connected = { component = "binary_sensor", device_class = "connectiv
     fn a_sensor_with_no_metadata_is_a_bare_entity() {
         let config = &all()["homeassistant/sensor/sigen_inverter/plain/config"];
         assert_eq!(config["name"], "Plain");
-        for absent in [
-            "device_class",
-            "unit_of_measurement",
-            "state_class",
-            "options",
-        ] {
+        assert_eq!(config["default_entity_id"], "sensor.sigen_inverter_plain");
+        for absent in ["device_class", "unit_of_measurement", "options"] {
             assert!(config.get(absent).is_none(), "{absent}");
         }
+        // It's still a number, and Home Assistant is told so.
+        assert_eq!(config["state_class"], "measurement");
     }
 
     #[test]
@@ -216,6 +240,11 @@ grid_sensor_connected = { component = "binary_sensor", device_class = "connectiv
         let config =
             &all()["homeassistant/binary_sensor/sigen_inverter/grid_sensor_connected/config"];
         assert_eq!(config["device_class"], "connectivity");
+        assert_eq!(
+            config["default_entity_id"],
+            "binary_sensor.sigen_inverter_grid_sensor_connected"
+        );
+        assert!(config.get("state_class").is_none());
         assert_eq!(
             config["value_template"],
             "{% if value_json.grid_sensor_connected is defined %}\
@@ -231,9 +260,11 @@ grid_sensor_connected = { component = "binary_sensor", device_class = "connectiv
         assert_eq!(config["options"], json!(["standby", "running"]));
         assert_eq!(
             config["value_template"],
-            "{% if value_json.run_state is defined %}\
-             {{ ({\"0\":\"standby\",\"1\":\"running\"}).get(value_json.run_state | int | string, 'None') }}\
-             {% endif %}"
+            "{% set labels = {\"0\":\"standby\",\"1\":\"running\"} %}\
+             {% if value_json.run_state is defined %}\
+             {{ labels.get(value_json.run_state | int | string, 'None') }}\
+             {% elif this.state in labels.values() %}{{ this.state }}\
+             {% else %}None{% endif %}"
         );
         assert!(config.get("state_class").is_none());
     }
