@@ -11,6 +11,8 @@ pub mod commands;
 pub mod config;
 pub mod discovery;
 pub mod ha;
+pub mod ingest;
 pub mod rejected;
 pub mod series;
 pub mod settings;
+pub mod state;
