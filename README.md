@@ -1,0 +1,56 @@
+# home-hub
+
+Code for a home telemetry hub that runs on a Raspberry Pi. Devices around the
+house publish their readings over MQTT, and the hub stores every reading at
+full resolution and passes a smaller, throttled subset on to Home Assistant.
+
+```
+devices ──MQTT──▶ Mosquitto ──▶ router ──▶ TimescaleDB   (everything, kept)
+                                   └─────▶ Home Assistant (allowlisted, throttled)
+```
+
+The first device is an ESP32 that reads a solar inverter over Modbus TCP. It
+only ever reads: the firmware has no code path that writes to the inverter.
+
+## Status
+
+Early. The pieces below are being built in order, and most don't exist yet.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `telemetry-spec/` | The MQTT topic and payload contract as a small, I/O-free crate. Every device and the router use it |
+| `router/` | The ingestion and routing service: MQTT in, TimescaleDB and Home Assistant out |
+| `devices/sigen-core/` | The inverter firmware's logic, with no I/O, so it's tested on a desktop |
+| `firmware/sigen-esp32/` | The ESP32 app. It sits outside the Cargo workspace because it has its own toolchain |
+| `tools/` | `acl-gen`, `fake-modbus`, `sigen-sim`, `history-import` |
+| `db/` | Numbered SQL migrations |
+| `deploy/` | Config for the Pi: Compose, Mosquitto, Postgres, nginx, Home Assistant |
+| `dev/` | A local Compose stack for development |
+| `docs/` | Decisions, open questions, the cutover runbook and sizing |
+
+## Working on it
+
+You need a stable Rust toolchain (`rust-toolchain.toml` pins the channel),
+`make`, and Docker for the dev stack.
+
+```sh
+make check              # fmt, clippy and tests: must pass before every commit
+make dev-up             # start the local stack and apply migrations
+make test-integration   # router tests against the local stack
+```
+
+Building the firmware needs the ESP toolchain as well. See
+[docs/toolchain.md](docs/toolchain.md).
+
+## Secrets
+
+This repo is public. It holds no passwords, IP addresses, hostnames, account
+IDs, bucket names or serial numbers. Those go in an uncommitted `.env`: copy
+`.env.example` and fill it in. Deploy scripts reference secrets as 1Password
+`op://` paths, and never contain the values.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

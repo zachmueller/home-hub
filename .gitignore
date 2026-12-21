@@ -1,0 +1,22 @@
+# Build output
+target/
+
+# Secrets and machine-specific values. Only .env.example is committed.
+.env
+.env.*
+!.env.example
+password_file
+*.pem
+live-cert/
+
+# Firmware images
+*.bin
+
+# Local archive cache and test output
+/data/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
