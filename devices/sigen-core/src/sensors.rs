@@ -195,7 +195,7 @@ mod tests {
                 routed += 1;
             }
         }
-        assert_eq!(routed, 4 + 1 + 4 + 12 + 6 + 8);
+        assert_eq!(routed, 4 + 1 + 4 + 12 + 6 + 9);
     }
 
     #[test]

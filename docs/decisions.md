@@ -441,7 +441,7 @@ SOC. The rest is a starting point to adjust once it's in use:
 | `battery_soc_pct` | 60s last |
 | Run state, grid mode, EMS mode, grid sensor, and the 12 alarm words | change, 5-minute heartbeat |
 | The six lifetime energy counters | 5-minute last, as `total_increasing` energy |
-| The ESP32's eight health readings | 60s last |
+| The ESP32's eight health readings (nine since decision 37) | 60s last |
 | The hub's seven health metrics | pass-through (they arrive every 15 minutes) |
 
 Voltages, currents, temperatures, the config registers and everything else
@@ -646,3 +646,20 @@ the watchdog, and passes MQTT events in. Details the note leaves open:
   it doesn't prove the inverter is answering. The decision itself is WP7's.
 - **A refused identity read isn't retried** until the next connect, so it
   can't add a fourth request to every tick.
+
+## 37. The "rediscovered event" is a count (answers open question 8)
+
+Zach agreed the suggested default on 2026-12-21. The ESP32 note asks for a
+`rediscovered` event when rediscovery adopts a new address, and the spec has
+no events. So:
+
+- **The event is a reading, `modbus_rediscoveries`**: the number of
+  addresses adopted in each 60s health interval, so 1 in the minute it
+  happens and 0 otherwise, published with the other health readings.
+- **The new address is `modbus_host`** in `states`, sent at boot, after
+  each reconnect and when it changes. The adoption is also logged.
+- **`deploy/router.toml` routes it to Home Assistant** with the other health
+  readings (60s, last), so an automation can alert on it. No alert is
+  written yet.
+
+No spec change was needed: it's an ordinary numeric reading.

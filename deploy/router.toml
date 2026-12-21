@@ -91,6 +91,7 @@ sensors = [
     "modbus_latency_p95_ms",
     "modbus_dead_ticks",
     "modbus_reconnects",
+    "modbus_rediscoveries",
     "buffer_samples",
     "buffer_samples_dropped",
     "uptime_s",
@@ -104,6 +105,7 @@ modbus_latency_p50_ms = { name = "Modbus latency p50", device_class = "duration"
 modbus_latency_p95_ms = { name = "Modbus latency p95", device_class = "duration", unit = "ms" }
 modbus_dead_ticks = { name = "Modbus dead ticks" }
 modbus_reconnects = { name = "Modbus reconnects" }
+modbus_rediscoveries = { name = "Modbus address changes" }
 buffer_samples = { name = "Buffered samples" }
 buffer_samples_dropped = { name = "Buffered samples dropped" }
 uptime_s = { name = "Uptime", device_class = "duration", unit = "s" }
