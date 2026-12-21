@@ -1,0 +1,18 @@
+[package]
+name = "telemetry-spec"
+version = "0.1.0"
+description = "The home hub's MQTT topic and payload contract: IDs, topics, payloads, availability and commands"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Keep this list short. The crate is I/O-free and has no async, so a later
+# no_std port stays cheap: every dependency here supports no_std. Anything new
+# needs a reason in docs/decisions.md.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = { version = "0.3", default-features = false, features = ["std"] }

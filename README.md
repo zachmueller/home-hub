@@ -36,7 +36,7 @@ You need a stable Rust toolchain (`rust-toolchain.toml` pins the channel),
 `make`, and Docker for the dev stack.
 
 ```sh
-make check              # fmt, clippy and tests: must pass before every commit
+make check              # fmt, clippy, tests and docs: must pass before every commit
 make dev-up             # start the local stack and apply migrations
 make test-integration   # router tests against the local stack
 ```
