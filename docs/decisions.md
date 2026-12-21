@@ -1417,3 +1417,45 @@ writes and shows records, and `firmware/sigen-esp32/scripts/provision`
   the rest arrives. So `worst_publish` goes from 10s to 12s, and the slowest
   pass from about 275s to about 283s, still under the 300s watchdog. The
   start-up check that compares them uses the new figure.
+
+## 65. Signed OTA images (security step 7, answer 17)
+
+- **`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`, RSA-3072 (Secure Boot V2's
+  scheme), checked on update.** No eFuse is burned and secure boot stays
+  off. `esp_ota_end()` refuses an image unless its signature checks against
+  a key in the running image's own signature block. So whoever holds the
+  Pi can't install firmware of their own, which could write to the
+  inverter: they'd need the signing key, which lives in 1Password (the
+  `firmware-signing` document), not on the Pi.
+- **The bootloader does change, a little.** `security.md` said it wouldn't.
+  ESP-IDF builds the bootloader from the same settings, and with signed apps
+  on, its image loader counts a 4KB-aligned signature block in each app's
+  length when checking that the app fits its slot
+  (`esp_image_format.c`). It doesn't check the signature at boot (on the
+  ESP32-S3 that's only with secure boot). So this is now part of what the
+  first USB flash fixes. It costs nothing in practice: the image is 1.1MB in
+  a 6MB slot, and a later image without signing would still boot.
+- **An unsigned image of this firmware stops at start-up.** ESP-IDF's
+  `check_signature_on_update_check` aborts an app that has signed updates on
+  but no signature of its own, since it could never take an update. It
+  runs before NVS is opened, so nothing is burned, and a USB flash recovers
+  it. So the first USB flash must write the signed `.bin` (`espflash
+  write-bin` at `ota_0`), never the ELF with `espflash flash`. The README
+  says so.
+- **Images are signed after the build**, by `scripts/sign-image` with
+  `espsecure.py` from ESP-IDF's Python environment in `.embuild/`, so
+  nothing is installed system-wide. `CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES`
+  is off: the key never goes near the build. `make firmware-image` signs,
+  checks the signature with the same tool, and writes the `.sha256` of the
+  signed image, which is what the OTA command carries. The key is the file
+  `SIGEN_SIGNING_KEY` names (a throwaway one for test builds), or else the
+  vault's, read into a private temporary file that's deleted afterwards.
+- **Checked on the Mac with a throwaway key**: the signed image is 1.12MB.
+  `espsecure.py signature_info_v2` finds a valid RSA signature block, and
+  `esptool.py image_info` finds the image's checksum and hash valid. The
+  device's own check, and an update refused because of a bad signature, are
+  bench checks.
+- **Changing the key** needs an image signed with both keys (espsecure signs
+  with several), installed while the old key is still trusted. After that,
+  images signed with the new key alone are accepted. Losing the key means
+  the next image has to go over USB.

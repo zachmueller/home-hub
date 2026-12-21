@@ -1,0 +1,69 @@
+#!/bin/sh
+# Signs a firmware image, so the device will install it (decision 65). Every
+# image needs it, the first one flashed over USB included: a running image
+# checks each update against its own signature block, and an unsigned image
+# of this firmware stops at start-up.
+#
+#   scripts/sign-image <unsigned.bin> <signed.bin>
+#   scripts/sign-image --new-key <key.pem>
+#
+# The key (RSA-3072, Secure Boot V2's scheme) is the file SIGEN_SIGNING_KEY
+# names, or else the `firmware-signing` document in the `Smart Home Hub`
+# vault, read into a private temporary file that's deleted afterwards.
+# `--new-key` makes one, and says how to store it.
+#
+# Uses espsecure.py from ESP-IDF's Python environment in .embuild/ (set
+# ESPSECURE to use another). OP and VAULT override 1Password's CLI and vault.
+set -eu
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+op=${OP:-op}
+vault=${VAULT:-Smart Home Hub}
+if [ -z "${ESPSECURE:-}" ]; then
+    for candidate in "$here"/.embuild/espressif/python_env/*/bin/espsecure.py; do
+        ESPSECURE=$candidate
+    done
+fi
+[ -x "${ESPSECURE:-}" ] || { echo "sign-image: no espsecure.py: build the firmware once first (make firmware-build)" >&2; exit 1; }
+
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+if [ "${1:-}" = --new-key ]; then
+    [ $# -eq 2 ] || { echo "usage: sign-image --new-key <key.pem>" >&2; exit 2; }
+    [ ! -e "$2" ] || { echo "sign-image: $2 already exists" >&2; exit 1; }
+    "$ESPSECURE" generate_signing_key --version 2 --scheme rsa3072 "$2" >/dev/null
+    chmod 0600 "$2"
+    cat >&2 <<END
+sign-image: wrote a new signing key to $2. Store it in 1Password, then delete
+the local copy:
+
+  op document create "$2" --title firmware-signing --vault "$vault"
+  rm "$2"
+
+Losing it means no further OTA update can be installed: the next image would
+have to go over USB, signed with a new key.
+END
+    exit 0
+fi
+
+[ $# -eq 2 ] || { echo "usage: sign-image <unsigned.bin> <signed.bin>" >&2; exit 2; }
+unsigned=$1
+signed=$2
+
+if [ -n "${SIGEN_SIGNING_KEY:-}" ]; then
+    key=$SIGEN_SIGNING_KEY
+else
+    key=$work/signing.pem
+    "$op" document get firmware-signing --vault "$vault" > "$key" ||
+        { echo "sign-image: couldn't read the signing key from 1Password (firmware-signing in $vault)" >&2; exit 1; }
+fi
+
+"$ESPSECURE" sign_data --version 2 --keyfile "$key" --output "$work/signed.bin" "$unsigned" >/dev/null
+# Check it, as the device will.
+"$ESPSECURE" verify_signature --version 2 --keyfile "$key" "$work/signed.bin" >/dev/null ||
+    { echo "sign-image: the signature doesn't verify" >&2; exit 1; }
+umask 022
+cp "$work/signed.bin" "$signed"
+echo "sign-image: signed $signed" >&2

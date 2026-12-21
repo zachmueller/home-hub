@@ -39,6 +39,19 @@ CONFIG_NVS_ENCRYPTION=y
 CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y
 CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=5
 
+# --- Signed OTA images -----------------------------------------------------------
+# An OTA update is installed only if its RSA-3072 signature checks against a
+# key in the running image's own signature block (decision 65). No eFuses and
+# no bootloader change: on the ESP32-S3 the check is the app's, at
+# esp_ota_end(). So the image flashed over USB must be signed too, or no
+# update can be installed after it. Images are signed after the build by
+# `make firmware-image` (scripts/sign-image), with the key from 1Password,
+# not by ESP-IDF's build.
+CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
+CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
+CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
+# CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES is not set
+
 # --- TLS ---------------------------------------------------------------------
 # MQTT is TLS with a client certificate (src/mqtt.rs). mbedTLS doesn't check
 # certificates' dates, ESP-IDF's default, kept on purpose (decision 57): an

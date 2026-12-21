@@ -95,10 +95,15 @@ firmware-build: ## Build the ESP32 firmware, and check its partition table (need
 	python3 $(GEN_ESP32PART) --quiet --flash-size 16MB $(FIRMWARE_DIR)/partitions.csv $(FIRMWARE_TARGET)/partitions.bin
 	@echo "firmware-build: $(FIRMWARE_TARGET)/sigen-esp32, with bootloader.bin and partitions.bin beside it"
 
-firmware-image: firmware-build ## Write the OTA image and its .sha256 to firmware/sigen-esp32/out/ (needs espflash)
+# The image is signed (scripts/sign-image: the key is SIGEN_SIGNING_KEY's
+# file, or 1Password's), because the firmware installs only signed updates,
+# and won't start unsigned. Flash this .bin over USB too, never the ELF.
+firmware-image: firmware-build ## Write the signed OTA image and its .sha256 to firmware/sigen-esp32/out/ (needs espflash)
 	mkdir -p $(FIRMWARE_DIR)/out
 	espflash save-image --chip esp32s3 --flash-size 16mb --partition-table $(FIRMWARE_DIR)/partitions.csv \
-		$(FIRMWARE_TARGET)/sigen-esp32 $(FIRMWARE_DIR)/out/$(FIRMWARE_VERSION).bin
+		$(FIRMWARE_TARGET)/sigen-esp32 $(FIRMWARE_DIR)/out/$(FIRMWARE_VERSION).unsigned.bin
+	$(FIRMWARE_DIR)/scripts/sign-image $(FIRMWARE_DIR)/out/$(FIRMWARE_VERSION).unsigned.bin $(FIRMWARE_DIR)/out/$(FIRMWARE_VERSION).bin
+	rm -f $(FIRMWARE_DIR)/out/$(FIRMWARE_VERSION).unsigned.bin
 	cd $(FIRMWARE_DIR)/out && shasum -a 256 $(FIRMWARE_VERSION).bin > $(FIRMWARE_VERSION).bin.sha256
 	@cat $(FIRMWARE_DIR)/out/$(FIRMWARE_VERSION).bin.sha256
 
