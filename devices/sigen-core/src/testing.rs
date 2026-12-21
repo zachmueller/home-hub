@@ -49,8 +49,9 @@ impl RegisterImage {
         let mut image = Self::new();
         for (index, block) in BLOCKS.iter().enumerate() {
             let bytes = image.block_mut(index);
-            for (i, register) in bytes.chunks_exact_mut(2).enumerate() {
-                register.copy_from_slice(&(block.address + i as u16).to_be_bytes());
+            let (registers, _) = bytes.as_chunks_mut::<2>();
+            for (i, register) in registers.iter_mut().enumerate() {
+                *register = (block.address + i as u16).to_be_bytes();
             }
         }
         image

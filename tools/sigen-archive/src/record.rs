@@ -103,8 +103,8 @@ impl Record {
     /// at its host time.
     pub fn sample(&self) -> Sample<'_> {
         let mut sample = Sample::new(self.ts_ms());
-        for index in 0..BLOCKS.len() {
-            sample.blocks[index] = self.block(index);
+        for (index, block) in sample.blocks.iter_mut().enumerate() {
+            *block = self.block(index);
         }
         sample
     }
