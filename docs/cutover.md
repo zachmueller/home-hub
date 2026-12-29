@@ -33,8 +33,9 @@ inverter, and the production ESP32 stays off every network.
 
 - **A1. The bench checks**, below ([Bench checks](#b-bench-checks)). They come
   first, because they can change the firmware.
-- **A2. The parts.** The SSD and its USB-to-SATA adapter, a patch cable to a
-  PoE (802.3af) switch port near the inverter, and a USB-C cable. Check the
+- **A2. The parts.** The SSD and its USB-to-SATA adapter, a patch cable to
+  the switch port nearest the inverter (confirmed to supply 802.3af PoE), a
+  USB-C cable, and the board's printed enclosure, with ventilation. Check the
   adapter's chip: plug it into the running Pi and run `lsusb` (or on the Mac,
   `system_profiler SPUSBDataType`). Note its vendor and product IDs.
   - ASMedia (`174c:…`) works well on the Pi 4: nothing to do.
@@ -214,12 +215,17 @@ Docker install and C6's image load.
   local time), so the least data is in an open file. On the old Pi:
 
   ```sh
-  systemctl list-units --all 'sigen*'      # the logger, the uploader and the live stream
-  sudo systemctl stop sigen-logger.service <the live stream's unit>
+  systemctl list-units --all 'sigen*'      # expect the five below (the old config.json can rename them)
+  sudo systemctl stop sigen-watchdog.timer sigen-logger.service sigen-live.service
   ```
 
-  Leave the uploader for C2. Don't disable anything: if there's a rollback,
-  they should start again on their own.
+  The old repo's `deploy/systemd/` units: `sigen-logger.service` (the
+  capture), `sigen-live.service` (the AWS live stream), `sigen-sync.timer`
+  (the S3 upload, every 5 minutes) and `sigen-watchdog.timer` (the staleness
+  check, every 15 minutes). The watchdog opens no Modbus connection, but it
+  would send a "capture stalled" alert all through the cutover, so it stops
+  first. Leave the uploader for C2. Don't disable anything: if there's a
+  rollback, they should start again on their own.
 - **C2. The final partial hour.** The decommission note says the logger's
   `SIGTERM` handler gzips the open hour. The old repo's `docs/MIGRATION.md`
   says it's left as a `.bin`. So check, in `<old logger>`:
@@ -228,9 +234,10 @@ Docker install and C6's image load.
   ls data/*.bin 2>/dev/null                 # nothing, if the handler gzipped it
   ls data/ | sed -E 's#\.bin\.gz$##; s#\.bin$##' | sort | uniq -d   # must print nothing
   gzip data/<stem>.bin                      # only if a .bin was left and the line above printed nothing
-  python3 sync.py                           # upload it now
+  sudo systemctl start sigen-sync.service   # one upload now, as its own user
+  journalctl -u sigen-sync.service -n 20     # it finished without errors
   python3 sync.py --status                  # 0 pending, no stranded block
-  sudo systemctl stop <the uploader's units>
+  sudo systemctl stop sigen-sync.timer
   ```
 
 - **C3. The last record, and the cutover time.** On the Mac, while the Pi
@@ -484,21 +491,54 @@ questions the decommission note left open:
 - **D8. The SD card** still holds `live-cert/` and the `sigen-logger-pi`
   profile, which are now dead, and the old logger's local archive. Keep it
   as a cold copy, or wipe it once a rollback is no longer wanted.
-- **D9. The viewer page.** The decommission note's open `TODO`: whether
-  `/view` should say the archive ends on the cutover date. It's a change in
-  the old repo's `web/` and a deploy, for you to decide.
+- **D9. The viewer page stays as it is.** Decided 2026-12-29: no change to
+  the old deployment for this, so `/view` keeps saying its data can be up to
+  an hour behind (decision 69).
 - **D10. The budget alarm stays.** The next bill should be under $1 a month.
   `SigenLive`'s region still has its CDK bootstrap stack, which costs next to
   nothing: leave it, or delete it if nothing else will use that region.
 
 ## E. Afterwards
 
-- **The history import** into the hub, with `--before` one second after C3's
-  cutover time. `history-import` only writes to a database on the same
-  machine today (WP6), so this needs a small follow-up first
-  (`docs/open-questions.md`, question 20).
+- **The history import**, once C10 has passed: the old archive into the
+  hub, in the one-off `history-import` container (decision 70). It has no
+  network, reaches Postgres over its socket, and reads the archive from the
+  data folder, read-only. First the archive, from the Mac (390MB or so):
+
+  ```sh
+  make archive-sync DAYS=<YYYYMM>                 # the cutover's month, so the last days are there
+  rsync -a ../data/sigen-archive/ <pi>:sigen-archive/
+  ```
+
+  Then on the Pi, from `~/home-hub/deploy`, inside `tmux` (`sudo apt-get
+  install tmux`), since it runs for a while:
+
+  ```sh
+  set -a && . ./.env && set +a
+  sudo mkdir -p "$HUB_DATA_DIR/sigen-archive"
+  sudo rsync -a ~/sigen-archive/ "$HUB_DATA_DIR/sigen-archive/" && rm -r ~/sigen-archive
+  sudo chmod -R a+rX "$HUB_DATA_DIR/sigen-archive"
+  docker compose --env-file .env run --rm history-import \
+      --before <cutover time + 1s, like 2027-01-10T04:50:13Z> --from 2026-08-14 --to <the cutover's UTC day>
+  ```
+
+  `--before` is one second after C3's time, which `decode.py` cut to the
+  second, so the last record is included and nothing after it. It prints a
+  line per day; running it again only counts duplicates, so an interrupted
+  run can just start again (with `--from` at the day it stopped). The
+  archive stays in the data folder as a cold copy. It's about 14GB in the
+  database before compression and 729MB after (`docs/sizing.md`), and the
+  compression policy takes care of it over the following days.
 - Grafana on the Mac, reading the Pi as `analyst` over TLS
   (`deploy/README.md`, "Things worth knowing").
+- **The real sizing figures**, after a week or so: the router's `db_*`
+  health metrics (bytes per row before and after compression, rows per
+  day) into `docs/sizing.md` beside WP6's, and into the TimescaleDB store
+  note in place of its estimates (its `TODO`).
+- **The inverter-level PV energy block** (31509 + 4, every 60s): nothing is
+  published from it. Once `modbus_latency_p95_ms` has a week of history,
+  decide whether to drop it from the block plan in the next firmware
+  release (the ESP32 note's `TODO`).
 
 ## Rollback
 
@@ -518,7 +558,8 @@ be fixed in the time you're willing to lose data for.
    - **After Part D**: the logger records, but its uploads fail (D7 deleted
      the key) and the live stream can't connect (D6, and `SigenLive` is
      gone). Its data stays on the SD card. Stop and disable the uploader and
-     the live stream's units to quiet the errors. To upload again, make a
+     the live stream to quiet the errors (`sudo systemctl disable --now
+     sigen-sync.timer sigen-live.service`). To upload again, make a
      new key with `aws iam create-access-key --user-name <bucket>-logger`
      and put it in the Pi's `sigen-logger-pi` profile.
 4. The SSD keeps everything the hub wrote. The next attempt starts again at

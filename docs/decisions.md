@@ -1558,3 +1558,50 @@ would have put it there.
 - **Every bench listener binds the bench address or loopback**, never every
   interface, and the section ends with an `lsof` check for it.
 
+## 69. Answers to the cutover's open items (2026-12-29)
+
+Zach answered these after reviewing the first draft of `docs/cutover.md`:
+
+- **The viewer page stays as it is.** No change to the old deployment, so
+  `/view` isn't edited to say where the archive ends (the decommission
+  note's step 6). Step D9 records it.
+- **The switch port nearest the inverter supplies 802.3af PoE**, so the
+  production board is powered from it at step C9, with no injector.
+- **The board's enclosure is printed**, with ventilation. It's in step A2's
+  parts.
+- **The inverter-level PV energy block** stays in the block plan until after
+  the cutover. Part E has the follow-up: decide with a week of
+  `modbus_latency_p95_ms` history.
+- **The old logger's units** were read from the old repo's `deploy/systemd/`
+  (read only), with Zach's agreement, so C1, C2 and the rollback name them:
+  `sigen-logger.service`, `sigen-live.service`, `sigen-sync.timer` and
+  `sigen-watchdog.timer`. The watchdog was new: it reads the archive every
+  15 minutes and sends an alert when capture stalls, so it's stopped first.
+
+## 70. The history import runs on the Pi, in a one-off container (answers open question 20)
+
+Zach chose the suggested default on 2026-12-29, with two simplifications
+found while building it:
+
+- **A `history-import` service in `deploy/compose.yaml`**, in the `tools`
+  profile like `migrate`, from the router image (which now carries the
+  binary). It has no network (`network_mode: none`) and reaches Postgres
+  over the shared socket volume, both as `router` (through the router's
+  staging tables, as before) and as the owner (to decompress chunks and
+  refresh the aggregates). `pg_hba.conf` already allows every role over the
+  socket with its password, so it needs no new rule.
+- **No `--allow-host` flag.** `history-import` refused any `PG_HOST` but
+  loopback. It now also accepts a Unix socket directory (a path starting
+  with `/`), which is this machine by definition. Anything else is still
+  refused.
+- **Passwords from files.** `PG_ROUTER_PASSWORD_FILE` and
+  `PG_OWNER_PASSWORD_FILE` take precedence, as for `migrate`, so they come
+  from Compose secrets, not the environment.
+- **The archive is read-only**, from `$HUB_DATA_DIR/sigen-archive`, where it
+  stays as a cold copy afterwards.
+- **256MB of memory.** A dry run of a full archived day (46,000 records,
+  990,000 rows) peaked at 93MB.
+- `deploy/scripts/rehearse check` runs it over the golden tests' sunny
+  fixture: it inserts rows, a second run inserts none, and the rows are in
+  `readings`. Passed on 2026-12-29.
+
