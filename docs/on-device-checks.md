@@ -3,13 +3,15 @@
 WP7 built the firmware without a board, and the security work
 (`docs/security.md`, decisions 57–65) added TLS, encrypted NVS, provisioning
 and signed images, also without one. So everything here is still unchecked.
-WP8 turns this list into the on-device section of `docs/cutover.md`. Each
-item says what to check and what the firmware relies on.
+This is the only detailed list of them: `docs/cutover.md`'s bench section
+gives the order to run them in, and links here. Each item says what to check
+and what the firmware relies on.
 
 Ground rules while doing them: use the spare dev board (SKU 28972) first,
 point it at `fake-modbus` and the dev Mosquitto on the Mac, never at the real
 inverter while the old logger runs, and never on a LAN with the inverter until
-the cutover. Flashing commands are in `firmware/sigen-esp32/README.md`.
+the cutover: use the [bench network](#bench-network). Flashing commands are in
+`firmware/sigen-esp32/README.md`.
 
 ## Open tasks for Zach
 
@@ -20,6 +22,127 @@ the cutover. Flashing commands are in `firmware/sigen-esp32/README.md`.
   that comes with both boards (SKU 28972 and the PoE SKU 28771), in case the
   board revision differs. If they don't match, change `src/net.rs` and
   rebuild before flashing.
+
+## Bench network
+
+The board must never share a network with the real inverter before the
+cutover. A board that loses `fake-modbus` for 120s sweeps its own /24 for port
+502 (rediscovery), and on the home LAN that finds the inverter and reads its
+identity block while the old logger is polling it. So the board is cabled
+straight to the Mac, and the Mac gives it a network of its own. Nothing below
+has been tried with a board yet: adjust it on the day, and fix this section.
+
+You need the board on USB-C (power, console and flashing), and an Ethernet
+cable from the board to an Ethernet port on the Mac that isn't on the home LAN
+(a USB-C Ethernet adapter if the built-in port is). Run everything from the
+repo's root.
+
+1. **Internet Sharing.** System Settings → General → Sharing → Internet
+   Sharing → ⓘ: share the connection from Wi-Fi to the Ethernet port the board
+   is on, then turn it on. macOS then gives that port a private /24 with a
+   DHCP server, and NATs it out through Wi-Fi, so SNTP works. The Mac's
+   address on it is the bench address:
+
+   ```sh
+   BENCH_IP=$(ifconfig bridge100 | awk '/inet /{print $2}')   # usually 192.168.2.1
+   ```
+
+   NAT means the board could reach the home LAN if it were given an address
+   there. Never give a bench build or the mailbox a Modbus host but
+   `$BENCH_IP`. Rediscovery only sweeps the board's own /24, where the Mac is
+   the only other host.
+2. **The dev stack**, with the router: `make dev-up-router` (and `make
+   dev-up-ha` for the Home Assistant checks).
+3. **A broker certificate that names the bench address.** The board checks
+   that the broker's certificate names the address it dialled, and the dev
+   broker's names only `mosquitto`, `localhost` and `127.0.0.1`. It's baked
+   into the dev broker's image, so make it again and rebuild:
+
+   ```sh
+   rm dev/certs/mosquitto.pem dev/certs/mosquitto.key
+   deploy/scripts/make-certs server dev/certs/ca dev/certs mosquitto \
+       --dns mosquitto --dns localhost --ip 127.0.0.1 --ip "$BENCH_IP"
+   deploy/scripts/make-certs show dev/certs/mosquitto.pem   # the SAN has $BENCH_IP
+   make dev-up-router
+   ```
+
+4. **The broker on the bench address.** Docker here is Colima, whose VM
+   doesn't have the Mac's addresses, so a Compose port can't be published on
+   `$BENCH_IP`. Relay it on the Mac instead (`brew install socat`). TLS still
+   runs end to end, between the board and the broker:
+
+   ```sh
+   socat TCP-LISTEN:18883,bind="$BENCH_IP",reuseaddr,fork TCP:127.0.0.1:18883
+   ```
+
+   (18883 is `.env`'s `MQTT_PORT`.)
+5. **`fake-modbus` on the bench address**, at port 502, which is the only
+   port the firmware dials. macOS lets only root bind a port below 1024 to
+   a particular address (checked: `Permission denied` on 127.0.0.1:502), so
+   it runs under `sudo`. Its control port stays on loopback. It replays the
+   day the end-to-end bench test uses (`make archive-sync DAYS=20261018`):
+
+   ```sh
+   cargo build -p fake-modbus
+   sudo target/debug/fake-modbus replay --archive ../data/sigen-archive \
+       --start 2026-10-17T23:00:00Z --bind "$BENCH_IP:502"
+   ```
+6. **The image server**, for the OTA checks. A static server on the bench
+   address, at the bench build's `FIRMWARE_BASE_URL`:
+
+   ```sh
+   mkdir -p ../data/bench/www/firmware/sigen-esp32
+   python3 -m http.server 8080 --bind "$BENCH_IP" --directory ../data/bench/www
+   ```
+
+   It lists directories, which is harmless here: images hold nothing secret.
+   The refusal checks that need a server that misbehaves on purpose (a
+   truncated download, no `Content-Length`, a redirect) need a small server
+   of their own, written on the day.
+7. **The bench build.** Its config, outside the repo, in
+   `../data/bench/firmware.env`:
+
+   ```sh
+   SIGEN_MQTT_HOST=<BENCH_IP>
+   SIGEN_MQTT_PORT=18883
+   SIGEN_MQTT_CA_FILE=<the repo's absolute path>/dev/certs/ca.pem
+   FIRMWARE_BASE_URL=http://<BENCH_IP>:8080/firmware/
+   SIGEN_MODBUS_HOST=<BENCH_IP>
+   ```
+
+   Sign it with a throwaway key, and move the image out of `out/` straight
+   away, so it's never taken for a production image of the same name:
+
+   ```sh
+   firmware/sigen-esp32/scripts/sign-image --new-key ../data/bench/signing-key.pem
+   set -a && . ../data/bench/firmware.env && set +a &&
+       SIGEN_SIGNING_KEY=$PWD/../data/bench/signing-key.pem make firmware-image
+   mv firmware/sigen-esp32/out/* ../data/bench/
+   ```
+
+   Flash it with the README's first-flash commands (the image from
+   `../data/bench/`), and provision it from the dev CA:
+
+   ```sh
+   make firmware-provision CA=dev/certs/ca PROVISION_ARGS="--modbus-host $BENCH_IP"
+   ```
+
+8. **Check what's listening**, before plugging the board in:
+
+   ```sh
+   lsof -nP -iTCP -sTCP:LISTEN | grep -E ':(502|8080|18883|15021) '
+   ```
+
+   Every line must be `127.0.0.1` or `$BENCH_IP`, never `*`. Who can reach
+   what: only hosts on the board's cable. The broker wants a client
+   certificate from the dev CA, `fake-modbus` has no login but serves fake
+   data, and the image server serves images, which hold nothing secret.
+   Nothing on the home LAN routes to the bench network.
+
+Afterwards, stop `socat`, `fake-modbus` and the image server, and turn
+Internet Sharing off. The bench address in the dev broker's certificate is
+harmless, but to drop it: delete `dev/certs/mosquitto.*`, then `make
+dev-certs` and `make dev-up`.
 
 ## Flash and layout
 
@@ -98,17 +221,20 @@ the cutover. Flashing commands are in `firmware/sigen-esp32/README.md`.
   driver starts, the link comes up on a switch port, and DHCP gives an
   address.
 - [ ] The Ethernet MAC is the chip's own (derived from eFuse), and stays the
-  same across reboots, so the DHCP reservation holds.
+  same across reboots, so the DHCP reservation holds. On the bench network,
+  `/var/db/dhcpd_leases` on the Mac shows it against the address it got.
 - [ ] Ethernet over PoE on the production board (SKU 28771), and that the
-  switch port gives 802.3af.
+  switch port gives 802.3af. On the bench only with a PoE injector between
+  the board and the Mac. Otherwise it's checked at the cutover, when the
+  board goes on its switch port (`docs/cutover.md`, step C9).
 - [ ] `reset_reason` reads `power_on` after a power cycle and `software`
   after a reboot.
 
 ## Against `fake-modbus` and the dev broker
 
-Use a bench build whose `SIGEN_MQTT_HOST` and `SIGEN_MODBUS_HOST` are the
-Mac's LAN address (with `fake-modbus` bound to it, not to loopback), and
-`FIRMWARE_BASE_URL` pointing at a static server on the Mac.
+Use the bench build, on the [bench network](#bench-network): its
+`SIGEN_MQTT_HOST`, `SIGEN_MODBUS_HOST` and `FIRMWARE_BASE_URL` are all the
+Mac's bench address.
 
 - [ ] **The SNTP gate**: with SNTP blocked, it connects to MQTT and says
   `online`, but polls nothing and publishes no telemetry. It starts once
@@ -146,9 +272,10 @@ Mac's LAN address (with `fake-modbus` bound to it, not to loopback), and
   core dump in the `coredump` partition.
 - [ ] **A slow Modbus read doesn't**: with `fake-modbus` delaying every
   response by just under 2s, the board keeps running.
-- [ ] **Rediscovery's sweep doesn't** either. This can only be checked on the
-  home LAN after the cutover (the sweep covers the device's real /24), or on
-  an isolated bench switch with nothing but the board and the Mac on it. It
+- [ ] **Rediscovery's sweep doesn't** either. Check it on the bench network,
+  whose /24 holds only the Mac, so the sweep can only find `fake-modbus`:
+  stall it (`echo stall | nc 127.0.0.1 15021`) for over 120s. Never on the
+  home LAN before the cutover. It
   takes up to about 13s for the sweep, plus up to 26s for each host that
   answers on port 502 (`src/scanner.rs`), against the 300s watchdog.
 - [ ] **A TLS reconnect doesn't**: stop the dev broker for a minute, then
@@ -187,8 +314,34 @@ it.
 - [ ] **A bad image rolls back on the watchdog**: an image whose main loop
   hangs is reset by the watchdog and rolled back.
 - [ ] **An image that never gets healthy rolls back after 30 minutes**
-  (decision 56): one built with a wrong broker password runs, never connects,
+  (decision 56): one built with a broker address nothing answers on runs, never connects,
   and after 30 minutes marks itself invalid and reboots into the previous
   image.
 - [ ] **A broker outage straight after an update** shorter than 30 minutes
   doesn't roll it back, and the 5 minutes start again when the broker is back.
+
+## The production board, before the cutover
+
+The PoE board (SKU 28771), once the spare has passed everything above. Its
+first boot burns its eFuse too.
+
+- [ ] **A short bench run**: the bench build, flashed and provisioned as for
+  the spare. It boots, gets a link and an address on the bench network, logs
+  in to the dev broker and publishes what `fake-modbus` serves.
+- [ ] **Its Ethernet MAC**, from `/var/db/dhcpd_leases`, for its DHCP
+  reservation (`docs/cutover.md`, step A5). Write it in `../data/cutover/`,
+  not in the repo.
+- [ ] **The production flash.** From here until the cutover, its Ethernet
+  stays unplugged: it's provisioned with the inverter's address. The
+  README's first-flash commands, with the production image (`docs/cutover.md`,
+  step A11). Erasing `nvs` and `otadata` also clears the bench run's
+  certificate and settings. Then provision it from the hub's CA:
+
+  ```sh
+  make firmware-provision CA=<the hub's CA folder> PROVISION_ARGS="--modbus-host <the inverter's wired address>"
+  ```
+
+  Reset it, and with `espflash monitor` check: it's running from `ota_0`;
+  "HMAC Key already present"; the provisioning log names `tls_cert, tls_key,
+  modbus_host`; and there's no link. Power it off, and keep it unplugged from
+  any network until step C9 of the cutover.
