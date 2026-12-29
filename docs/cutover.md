@@ -25,6 +25,8 @@ in `.env` files, or in 1Password:
 | `<bucket>`, `<live_cert_id>`, `<site>` | From the old repo's `cloud.json` |
 
 Commands on the Mac run from this repo's root unless they say otherwise.
+`docs/hardware-stages.md` says when each part happens, and has the prompts
+for the agent sessions that help with them.
 
 ## A. Before the cutover
 

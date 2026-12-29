@@ -31,7 +31,7 @@ logger's history.
 | `db/` | Numbered SQL migrations |
 | `deploy/` | Config for the Pi: Compose, Mosquitto, Postgres, nginx, Home Assistant |
 | `dev/` | A local Compose stack for development |
-| `docs/` | The spec (`spec.md`), decisions, open questions, security (`security.md`), the on-device checks, the cutover runbook and sizing |
+| `docs/` | The spec (`spec.md`), decisions, open questions, security (`security.md`), the on-device checks, the cutover runbook, the stages once the hardware is here (`hardware-stages.md`) and sizing |
 
 ## Working on it
 
