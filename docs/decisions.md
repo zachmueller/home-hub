@@ -1564,7 +1564,7 @@ Zach answered these after reviewing the first draft of `docs/cutover.md`:
 
 - **The viewer page stays as it is.** No change to the old deployment, so
   `/view` isn't edited to say where the archive ends (the decommission
-  note's step 6). Step D9 records it.
+  note's step 6). Step D11 records it.
 - **The switch port nearest the inverter supplies 802.3af PoE**, so the
   production board is powered from it at step C9, with no injector.
 - **The board's enclosure is printed**, with ventilation. It's in step A2's
@@ -1604,4 +1604,47 @@ found while building it:
 - `deploy/scripts/rehearse check` runs it over the golden tests' sunny
   fixture: it inserts rows, a second run inserts none, and the rows are in
   `readings`. Passed on 2026-12-29.
+
+## 71. Review of the cutover runbook (2026-12-29)
+
+Zach's review found four gaps, and answered three questions about them:
+
+- **The history import could silently skip data.** The Mac's archive ended
+  on 2026-12-21, and syncing only the cutover's month would have left the
+  rest of December out. A missing day only prints a row with no records.
+  And `--from 2026-08-14` is a UTC day, while the first file starts at
+  21:25 UTC on 2026-08-13. So part E syncs by year (`DAYS="2026 2027"`,
+  and `aws s3 sync` fetches only what's missing), starts at 2026-08-13, and
+  runs a `--dry-run` on the Mac first. It also lists the measured counts of
+  a full day (43,975 to 46,369 records) and the known short days, so a
+  missing file stands out.
+- **OTA was never exercised on the real hub**, though a failed counter check
+  is fixed over OTA, and a wrong `FIRMWARE_BASE_URL` (compiled in) is only
+  fixable over USB. Step C14 reinstalls the running version's own image
+  through the router while Zach is still by the board. The firmware allows
+  an update to the version that's running, into the other slot. The exact
+  command was checked against `make deploy-rehearse`: the router logged it
+  as `forwarded` and passed it to `cmd/sigen_inverter/ota` unchanged.
+- **Nothing watched how the inverter takes 1Hz.** Step C11 shows the ESP32's
+  latency, dead ticks, reconnects and recycles in 5-minute buckets beside
+  the old logger's own tick latency (`decode.py --latency`). Zach chose to
+  decide by hand, with no fixed threshold. That was the better call: the
+  old logger's ticks ran at about 80 to 165 ms median and up to 345 ms p95
+  on its last day, so the 200 ms rule suggested would have fired on normal
+  behaviour.
+- **The fallback to 0.5Hz no longer re-keys the board.** `scripts/provision
+  --settings-only` (and `make firmware-provision PROVISION_ARGS="--settings-only
+  ..."`) writes a record with only the settings given: no certificate, no CA
+  and no 1Password. The record format always allowed it, and the firmware
+  applies only the keys a record has.
+- **Part D now protects what must keep working.** D1 proves the old
+  checkout is what's deployed: AWS records no commit for it, so the proof
+  is a clean `git status` and an empty `cdk diff` over every stack before
+  `cloud.json` is touched (Zach's choice). D2 records the distribution's
+  aliases, certificate and behaviours, the ACM certificate and its
+  validation CNAME, the site's CNAME, and Cognito's Google provider and app
+  client. D4 lists the stop conditions for the diff after the change. D5
+  compares everything to D2's records, with a `jq` filter checked on sample
+  configs. D4 can be undone by deploying the old `cloud.json` again until
+  D6 deletes `SigenLive`.
 

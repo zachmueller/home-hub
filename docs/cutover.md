@@ -314,7 +314,7 @@ Docker install and C6's image load.
   ```
 
 - **C8. Home Assistant's owner account**, at `http://<HUB_BIND_IP>:8123`,
-  with its password in the vault. Its broker login can wait until C11: it
+  with its password in the vault. Its broker login can wait until C12: it
   isn't needed for data to reach the database.
 - **C9. Start the ESP32.** Watch the broker from the Mac as `admin` first:
 
@@ -344,8 +344,8 @@ Docker install and C6's image load.
   old logger's last value, by no more than the gap allows, and that the
   energy balance across them held (decision 66). A failure here doesn't mean
   roll back, because the data is being captured. It means the decode or the
-  units are wrong somewhere, to fix in the firmware (and over OTA) before
-  the history import.
+  units are wrong somewhere, to fix in the firmware (and over OTA, which
+  C14 checks works) before the history import.
 
   Also check nothing was rejected, on the Pi:
 
@@ -356,19 +356,118 @@ Docker install and C6's image load.
   SQL
   ```
 
-- **C11. Home Assistant's broker login**: `deploy/homeassistant/README.md`,
+- **C11. How the inverter takes 1Hz**, over the first hour. C9 was the
+  first time anything polled it at 1Hz, with three requests a tick and four
+  when a slow block is due, against the old logger's three every 2s. There's
+  no fixed rule for this: watch, and decide (decision 71).
+  - **The old logger's baseline**, on the Mac, from C3's files (and its `A`
+    and `D`). Its "tick latency" is the read time of a whole tick, as the
+    ESP32's is:
+
+    ```sh
+    PYTHONDONTWRITEBYTECODE=1 python3 ../../sigen-modbus-logger/decode.py \
+        $A/sigen-$D-08c047b8.manifest.json $A/sigen-${D}T*-08c047b8.bin.gz --latency 10
+    ```
+
+    For scale: on 2026-12-21, the archive's last day, its 10-minute buckets
+    had a median of about 80 to 165 ms a tick and a p95 of about 190 to
+    345 ms, far above the 19 ms a read FINDINGS 43 measured on the wired
+    port. At 1Hz a tick has a second.
+
+  - **The ESP32's figures**, on the Pi, in 5-minute buckets. They're
+    published every 60s. Latency counts only ticks that got data, and
+    `modbus_recycles` is the hourly reconnect on purpose, apart from
+    `modbus_reconnects`:
+
+    ```sh
+    docker compose --env-file .env exec -T timescaledb sh -c \
+        'PGPASSWORD=$(cat /run/secrets/pg_owner_password) psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' <<'SQL'
+    SELECT time_bucket('5 minutes', time) AS t,
+           max(value) FILTER (WHERE sensor_id = 'modbus_latency_p50_ms') AS p50_ms,
+           max(value) FILTER (WHERE sensor_id = 'modbus_latency_p95_ms') AS p95_ms,
+           sum(value) FILTER (WHERE sensor_id = 'modbus_dead_ticks') AS dead_ticks,
+           sum(value) FILTER (WHERE sensor_id = 'modbus_reconnects') AS reconnects,
+           sum(value) FILTER (WHERE sensor_id = 'modbus_recycles') AS recycles
+    FROM readings
+    WHERE device_id = 'sigen_inverter' AND time > now() - interval '1 hour'
+      AND sensor_id IN ('modbus_latency_p50_ms', 'modbus_latency_p95_ms',
+                        'modbus_dead_ticks', 'modbus_reconnects', 'modbus_recycles')
+    GROUP BY 1 ORDER BY 1;
+    SQL
+    ```
+
+  - **The inverter's own view**: `run_state` stays running, no new bits in
+    `plant_alarm*` or `inverter_alarm*`, and the Sigen app shows no
+    communication alarm.
+
+  Things worth acting on: dead ticks or reconnects that aren't the hourly
+  recycle, p95 well above the old baseline or climbing, or a new alarm.
+
+  **Falling back to 0.5Hz** needs the Mac at the board, and changes only the
+  sample rate (the board keeps its certificate):
+
+  1. Unplug the board's Ethernet, so it stops polling. Its buffer goes with
+     the power, so this costs a minute or two of data.
+  2. Connect it to the Mac with USB-C, then:
+
+     ```sh
+     make firmware-provision PROVISION_ARGS="--settings-only --sample-period 2"
+     espflash monitor          # reset the board: the log names `sample_period`
+     ```
+
+  3. Unplug USB, and plug its Ethernet back in. `--sample-period 1` the same
+     way goes back to 1Hz.
+- **C12. Home Assistant's broker login**: `deploy/homeassistant/README.md`,
   "What has to be done in the UI", with `tls/ca.pem`, `homeassistant.pem`
   and `homeassistant.key` from the Mac's `deploy/tls/`. Then check
   `sensor.sigen_inverter_pv_power_w` and `sensor.hub_db_open_chunk_bytes`
   have values. Then delete the Mac's `deploy/tls/` and
   `../data/cutover/deploy.tar.gz`: the Pi and Home Assistant have their own
   copies, and `<ca folder>` can make them again.
-- **C12. A reboot**, once: `sudo reboot`. It checks that Docker starts after
+- **C13. A reboot**, once: `sudo reboot`. It checks that Docker starts after
   `<HUB_BIND_IP>` is up (`deploy/README.md`, "Things worth knowing"). The
   ESP32 buffers while the broker's down, so it loses nothing: afterwards
   `docker compose ps` is healthy again, and the ESP32's `buffer_samples`
   drains back to 0.
-- **C13. The first `docker stats`**, after an hour or so:
+- **C14. A smoke-test OTA update**, while you're still by the board.
+  `FIRMWARE_BASE_URL` is compiled into the image, so a wrong one only shows
+  when an update is needed, and then only USB fixes it. This reinstalls
+  A11's own image: an update to the version that's running is allowed, and
+  it goes into `ota_1`. It costs one reboot, a few seconds of data.
+
+  From the Mac, then on the Pi (from `~/home-hub/deploy`, with `.env`
+  sourced as in C7):
+
+  ```sh
+  scp ../data/cutover/<version>.bin ../data/cutover/<version>.bin.sha256 <pi>:
+  ```
+
+  ```sh
+  sudo install -D -m 644 -t "$HUB_DATA_DIR/firmware/sigen-esp32" ~/<version>.bin ~/<version>.bin.sha256
+  rm ~/<version>.bin ~/<version>.bin.sha256
+  ```
+
+  Then from the Mac: fetch it as the board will, and send the command
+  through the router, so its URL check runs too:
+
+  ```sh
+  URL=<FIRMWARE_BASE_URL>sigen-esp32/<version>.bin
+  curl -fsS "$URL" | shasum -a 256                   # the same as <version>.bin.sha256
+  SHA=$(cut -d' ' -f1 ../data/cutover/<version>.bin.sha256)
+  mosquitto_pub -h <HUB_BIND_IP> -p 8883 --cafile <ca folder>/ca.pem \
+      --cert ~/.config/home-hub/admin.pem --key ~/.config/home-hub/admin.key \
+      -q 1 -t ha/sigen_inverter/set \
+      -m "{\"ota\":{\"url\":\"$URL\",\"sha256\":\"$SHA\",\"version\":\"<version>\"}}"
+  ```
+
+  In C9's `mosquitto_sub`: telemetry keeps flowing while it downloads, then
+  `availability` goes `offline` and back to `online`, `ota_state` is
+  `pending_verify`, and after 5 healthy minutes it's `ok`. If nothing
+  happens, the router's log says whether it refused the command, and
+  `espflash monitor` on USB says why the board did. A failed update leaves
+  the running image alone, and a new one that never gets healthy rolls back
+  by itself within 30 minutes.
+- **C15. The first `docker stats`**, after an hour or so:
 
   ```sh
   docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.CPUPerc}}'
@@ -377,7 +476,7 @@ Docker install and C6's image load.
   Compare each against its `mem_limit` (`deploy/README.md`'s table), and
   write it into `docs/sizing.md` under a new "On the Pi" heading. The
   hub note's memory budget gets adjusted from it.
-- **C14. Updates**: `sudo apt-get full-upgrade -y`, then a reboot when
+- **C16. Updates**: `sudo apt-get full-upgrade -y`, then a reboot when
   convenient. It waits until now because it isn't needed to end the gap.
 
 ## D. After the hub has proved itself: the AWS decommission
@@ -389,6 +488,13 @@ and live stream working. From the old repo's `cloud/infrastructure`, with
 the `solar` profile (logged in with `aws sso login --profile solar`). These
 change and delete production resources, and some can't be undone.
 
+Everything in the decommission note's "Things that must keep working" must
+still work afterwards: the ACM certificate and its validation CNAME, the
+site's CNAME and the `SigenSite` distribution, the shares' `v/*` bundles,
+and Cognito with the Google OAuth client. D2 records them before anything
+changes, and D5 compares. **Stop at any check that fails.** Nothing has
+changed before D4, and D4 can be undone until D6.
+
 ### What the CDK code says
 
 Checked read-only in the old repo's `cloud/` on 2026-12-29, for the two
@@ -398,7 +504,7 @@ questions the decommission note left open:
   five-minute cache) is `RemovalPolicy.DESTROY`, and so are its log groups.
   **The device tracker's table is `RETAIN`**, with point-in-time recovery
   on, because it was the one thing not copied from the archive. It survives
-  the stack's deletion, so D5 deletes it by hand, and D1 reads its name
+  the stack's deletion, so D7 deletes it by hand, and D3 reads its name
   first, while the stack's outputs still exist.
 - **`SigenSite` does read an output of `SigenLive`**, but through a weak
   reference: `cdk.json` sets `@aws-cdk/core:defaultCrossStackReferences` to
@@ -414,14 +520,14 @@ questions the decommission note left open:
   `live_region` must be `""` **and** `live_api_domain` absent or `""`. It's
   absent today (only the key's presence was checked).
 - **`cdk destroy SigenLive` won't find it** once `live_region` is `""`,
-  because the app no longer defines it. D4 deletes it with CloudFormation
+  because the app no longer defines it. D6 deletes it with CloudFormation
   instead.
 - **The IoT certificate isn't in any stack.** It was made by hand. The stack
   only attaches the policy and the `sigen-pi` thing to it, so it's left
-  behind when the stack goes, detached, and D6 deletes it.
+  behind when the stack goes, detached, and D8 deletes it.
 - **The Pi's IAM user is `<bucket>-logger`**, in `SigenData`
   (`sigen-logger-pi` is only the Pi's profile name). Its access key was made
-  by hand, so it isn't in the stack either. D7 deletes the key, and leaves
+  by hand, so it isn't in the stack either. D9 deletes the key, and leaves
   the user, which can only `PutObject` under `raw/`.
 - **`cdk deploy SigenSite` without `--exclusively`.** The old README says
   never to add it (the edge gate's asset hash comes out wrong). Without it
@@ -433,8 +539,53 @@ questions the decommission note left open:
 
 ### The steps
 
-- **D1. Record what `SigenLive` holds**, and, optionally, a last export of
-  the device tracker (`GET /api/tracker/export`, signed in, at `<site>`).
+Set `OUT` to this repo's `../data/cutover` folder in the shell you run them
+in, and fill the placeholders from `cloud.json` (`domain`, `certificate_arn`,
+`cognito_user_pool_id`, `cognito_client_id`, `live_cert_id`, `bucket`).
+
+- **D1. The checkout is what's deployed.** AWS records no commit for the old
+  deployment (its only version marker is a hash of the viewer's sources), so
+  the proof is that the checkout and `cloud.json`, as they are, make exactly
+  what's deployed. Before touching `cloud.json`:
+
+  ```sh
+  git status --porcelain              # prints nothing
+  npx cdk diff --profile solar        # every stack: no differences
+  ```
+
+  Any difference at all is a stop. Find out why (an edit since the last
+  deploy, a dependency in `node_modules`, `cloud.json`) before going on.
+  `cdk deploy SigenSite` without `--exclusively` (as the old README insists)
+  also deploys the stacks it depends on, which this shows have nothing to
+  change.
+- **D2. Record what must keep working**, for D5 to compare:
+
+  ```sh
+  DIST=$(aws cloudfront list-distributions --profile solar --output text \
+      --query "DistributionList.Items[?contains(Aliases.Items || \`[]\`, '<domain>')].Id")
+  aws cloudfront get-distribution-config --id "$DIST" --profile solar \
+      --query 'DistributionConfig.{Aliases:Aliases,Cert:ViewerCertificate,Default:DefaultCacheBehavior,Behaviors:CacheBehaviors.Items,Origins:Origins.Items[].Id}' \
+      > "$OUT/distribution-before.json"
+  aws cloudfront get-distribution --id "$DIST" --profile solar --query 'Distribution.DomainName' --output text
+  dig +short CNAME <domain>           # that domain: the site's CNAME
+  aws acm describe-certificate --certificate-arn <certificate_arn> --region us-east-1 --profile solar \
+      --query 'Certificate.{Status:Status,Renewal:RenewalEligibility,NotAfter:NotAfter,Record:DomainValidationOptions[0].ResourceRecord}' \
+      > "$OUT/acm-before.json"
+  dig +short CNAME <Record.Name from acm-before.json>   # its Record.Value: the validation CNAME
+  aws cognito-idp list-identity-providers --user-pool-id <cognito_user_pool_id> --region us-east-1 --profile solar \
+      > "$OUT/cognito-idps-before.json"     # Google is there
+  aws cognito-idp describe-user-pool-client --user-pool-id <cognito_user_pool_id> --client-id <cognito_client_id> \
+      --region us-east-1 --profile solar \
+      --query 'UserPoolClient.{Callbacks:CallbackURLs,Logouts:LogoutURLs,Providers:SupportedIdentityProviders}' \
+      > "$OUT/cognito-client-before.json"
+  ```
+
+  The certificate is `ISSUED` and `ELIGIBLE` for renewal, and both CNAMEs
+  answer as shown. In the Google Cloud console, the OAuth consent screen's
+  publishing status is "In production", not "Testing" (which limits
+  sessions to 7 days).
+- **D3. Record what `SigenLive` holds**, and, optionally, a last export of
+  the device tracker (`GET /api/tracker/export`, signed in, at `<domain>`).
   The note says its data isn't kept.
 
   ```sh
@@ -442,26 +593,65 @@ questions the decommission note left open:
       --profile solar --query 'Stacks[0].Outputs' --output table   # note TrackerTableName
   ```
 
-- **D2. Drop the live routes.** In the old repo's `cloud.json`, set
-  `"live_region": ""` (and leave `live_api_domain` out). Then:
+- **D4. Drop the live routes.** In `cloud.json`, set `"live_region": ""`, and
+  leave `live_api_domain` out. Then diff every stack again:
 
   ```sh
-  npx cdk diff SigenSite --profile solar     # only the live behaviours, LiveApiCache and the live files go
+  npx cdk diff --profile solar
+  ```
+
+  Go on only if all of these hold. Otherwise put `live_region` back.
+  - Every stack but `SigenSite` shows no differences, and `SigenLive` isn't
+    listed.
+  - In `SigenSite`, what goes is the four live behaviours (`/live`,
+    `/api/live/*`, `/devices`, `/api/tracker/*`), the live API's origin and
+    the `LiveApiCache` policy, and what changes besides is the site
+    deployment's source and invalidation paths (the live pages are no
+    longer built). The behaviours after the four shift up the list, which
+    can show as changed entries: their path patterns and settings must be
+    the same as before.
+  - Nothing is replaced, and nothing changes the distribution's aliases,
+    its certificate, its default behaviour, the edge functions (the sign-in
+    gate) on any behaviour that stays, the bucket or its policy, or the
+    deployment's `exclude` (`v/*` and the entry points).
+
+  Then:
+
+  ```sh
   npx cdk deploy SigenSite --profile solar
   ```
 
   CloudFront takes several minutes to update.
-- **D3. Check the links**: `/live` no longer serves the live page, and
-  `/api/live/seed` no longer reaches the API. A few `/p/{uid}` links work
-  signed out, and `/view` works signed in.
-- **D4. Delete `SigenLive`:**
+- **D5. Check it**, against D2's records:
+
+  ```sh
+  aws cloudfront get-distribution-config --id "$DIST" --profile solar \
+      --query 'DistributionConfig.{Aliases:Aliases,Cert:ViewerCertificate,Default:DefaultCacheBehavior,Behaviors:CacheBehaviors.Items,Origins:Origins.Items[].Id}' \
+      > "$OUT/distribution-after.json"
+  jq -S '.Behaviors |= map(select(.PathPattern | IN("/live", "/api/live/*", "/devices", "/api/tracker/*") | not))
+         | del(.Origins)' "$OUT/distribution-before.json" > "$OUT/distribution-expected.json"
+  diff "$OUT/distribution-expected.json" <(jq -S 'del(.Origins)' "$OUT/distribution-after.json")   # prints nothing
+  jq -r '.Origins[]' "$OUT/distribution-before.json" "$OUT/distribution-after.json" | sort | uniq -u   # only the live API's origin
+  ```
+
+  Then D2's other commands again: the same CNAMEs, the certificate still
+  `ISSUED` and `ELIGIBLE` with the same record, and Cognito's output the
+  same as the `-before` files (`diff`). And by hand: `/live` no longer serves
+  the live page, `/api/live/seed` no longer reaches the API, a few
+  `/p/{uid}` links work signed out, and `/view` works signed in through
+  Google.
+
+  If anything's wrong, put `live_region` back in `cloud.json` and `cdk
+  deploy SigenSite` again: `SigenLive` still exists, so that's the state
+  before D4.
+- **D6. Delete `SigenLive`.** From here the live stream can't come back:
 
   ```sh
   aws cloudformation delete-stack --stack-name SigenLive --region ap-southeast-2 --profile solar
   aws cloudformation wait stack-delete-complete --stack-name SigenLive --region ap-southeast-2 --profile solar
   ```
 
-- **D5. Delete the tracker's table**, which the stack kept:
+- **D7. Delete the tracker's table**, which the stack kept:
 
   ```sh
   aws dynamodb describe-table --table-name <TrackerTableName> --region ap-southeast-2 \
@@ -469,7 +659,7 @@ questions the decommission note left open:
   aws dynamodb delete-table --table-name <TrackerTableName> --region ap-southeast-2 --profile solar
   ```
 
-- **D6. The IoT certificate** (the old logger's live stream login):
+- **D8. The IoT certificate** (the old logger's live stream login):
 
   ```sh
   aws iot update-certificate --certificate-id <live_cert_id> --new-status INACTIVE \
@@ -480,7 +670,7 @@ questions the decommission note left open:
   If it says the certificate is still attached, `aws iot
   list-attached-policies --target <its ARN>` and `aws iot
   list-principal-things --principal <its ARN>` show what to detach.
-- **D7. The old logger's access key** (the S3 upload login):
+- **D9. The old logger's access key** (the S3 upload login):
 
   ```sh
   aws iam list-access-keys --user-name <bucket>-logger --profile solar
@@ -488,25 +678,50 @@ questions the decommission note left open:
   aws iam delete-access-key --user-name <bucket>-logger --access-key-id <id> --profile solar
   ```
 
-- **D8. The SD card** still holds `live-cert/` and the `sigen-logger-pi`
+- **D10. The SD card** still holds `live-cert/` and the `sigen-logger-pi`
   profile, which are now dead, and the old logger's local archive. Keep it
   as a cold copy, or wipe it once a rollback is no longer wanted.
-- **D9. The viewer page stays as it is.** Decided 2026-12-29: no change to
+- **D11. The viewer page stays as it is.** Decided 2026-12-29: no change to
   the old deployment for this, so `/view` keeps saying its data can be up to
   an hour behind (decision 69).
-- **D10. The budget alarm stays.** The next bill should be under $1 a month.
-  `SigenLive`'s region still has its CDK bootstrap stack, which costs next to
-  nothing: leave it, or delete it if nothing else will use that region.
+- **D12. Afterwards.** The budget alarm stays, and the next bill should be
+  under $1 a month. `SigenLive`'s region still has its CDK bootstrap stack,
+  which costs next to nothing: leave it, or delete it if nothing else will
+  use that region. ACM renews the certificate about 60 days before its
+  `NotAfter` (in `acm-before.json`). Put a reminder in that window to check
+  `aws acm describe-certificate` shows a later `NotAfter`: if the
+  validation CNAME has gone, renewal fails silently.
 
 ## E. Afterwards
 
 - **The history import**, once C10 has passed: the old archive into the
   hub, in the one-off `history-import` container (decision 70). It has no
   network, reaches Postgres over its socket, and reads the archive from the
-  data folder, read-only. First the archive, from the Mac (390MB or so):
+  data folder, read-only. First the archive, on the Mac: everything up to
+  the cutover (the Mac's copy ended on 2026-12-21, and `aws s3 sync` fetches
+  only what's missing), then a dry run, which reads every day without a
+  database:
 
   ```sh
-  make archive-sync DAYS=<YYYYMM>                 # the cutover's month, so the last days are there
+  make archive-sync DAYS="2026 2027"
+  make history-import IMPORT_ARGS="--dry-run --before <cutover time + 1s, like 2027-01-10T04:50:13Z> --from 2026-08-13 --to <the cutover's UTC day>"
+  ```
+
+  It prints a line per UTC day. Measured over the archive to 2026-12-21, a
+  full day has 43,975 to 46,369 records, and these are the known short
+  ones:
+
+  | Day (UTC) | Records | Why |
+  |---|---|---|
+  | 2026-08-13 | 3,768 | The first file starts at 21:25 UTC |
+  | 2026-09-03, 2026-09-04 | 30,426, 32,706 | The 16-hour outage |
+  | 2026-11-26 | 39,263 | A shorter gap |
+  | the cutover's day | fewer | It stops at the cutover |
+
+  Any other day well under 44,000, or missing, means files are missing:
+  sync again before going on. Then copy it (390MB or so):
+
+  ```sh
   rsync -a ../data/sigen-archive/ <pi>:sigen-archive/
   ```
 
@@ -519,8 +734,11 @@ questions the decommission note left open:
   sudo rsync -a ~/sigen-archive/ "$HUB_DATA_DIR/sigen-archive/" && rm -r ~/sigen-archive
   sudo chmod -R a+rX "$HUB_DATA_DIR/sigen-archive"
   docker compose --env-file .env run --rm history-import \
-      --before <cutover time + 1s, like 2027-01-10T04:50:13Z> --from 2026-08-14 --to <the cutover's UTC day>
+      --before <cutover time + 1s, like 2027-01-10T04:50:13Z> --from 2026-08-13 --to <the cutover's UTC day>
   ```
+
+  Its days should match the dry run's, line for line, with `inserted` close
+  to `rows`.
 
   `--before` is one second after C3's time, which `decode.py` cut to the
   second, so the last record is included and nothing after it. It prints a
@@ -555,8 +773,8 @@ be fixed in the time you're willing to lose data for.
    --status`.
    - **Before Part D** (the plan): everything works as before. The archive
      has a gap from C1 to now, and nothing else is lost.
-   - **After Part D**: the logger records, but its uploads fail (D7 deleted
-     the key) and the live stream can't connect (D6, and `SigenLive` is
+   - **After Part D**: the logger records, but its uploads fail (D9 deleted
+     the key) and the live stream can't connect (D8, and `SigenLive` is
      gone). Its data stays on the SD card. Stop and disable the uploader and
      the live stream to quiet the errors (`sudo systemctl disable --now
      sigen-sync.timer sigen-live.service`). To upload again, make a
