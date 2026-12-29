@@ -34,8 +34,9 @@ project: `docker compose --env-file .env.dev ps`, from this folder.
 
 ## Putting it on the Pi
 
-The step-by-step runbook comes with the cutover (`docs/cutover.md`). In
-outline, with the first four steps on the Mac, where 1Password is:
+The step-by-step runbook is `docs/cutover.md`, which runs these steps in
+the order that keeps the data gap short. In outline, with the first four
+steps on the Mac, where 1Password is:
 
 1. **`.env`.** Copy `.env.example` to `.env.tpl`, replace every `CHANGE_ME`,
    then `scripts/make-env .env.tpl .env`. It reads each `op://` value from

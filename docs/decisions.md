@@ -1495,3 +1495,66 @@ carry on from the old logger's. `counter-check` does it.
     counter read from the wrong register, which the first two can miss.
 - `make test-counter-check` runs it against the dev database, with
   readings it writes and deletes under a device ID of its own.
+
+## 67. The cutover runbook's order (WP8)
+
+`docs/cutover.md`. Where it differs from the design notes:
+
+- **The AWS teardown waits until the hub has proved itself.** The notes run
+  all seven decommission steps between stopping the old logger and
+  rebuilding the Pi. Only the first two need to: stopping the logger cleanly
+  (with its last hour uploaded), and recording the last counters and the
+  cutover time. The rest (redeploying `SigenSite`, deleting `SigenLive`, the
+  IoT certificate and the IAM key, checking the links) doesn't touch the Pi.
+  Zach chose on 2026-12-29 to move them after the hub and ESP32 are
+  confirmed. That shortens the gap, and until then a rollback gets the old
+  setup back whole, uploads and live stream included.
+- **The SD card comes out at the cutover**, rather than staying in as the
+  rollback. With `BOOT_ORDER=0xf14` the Pi falls back to the SD card if the
+  SSD ever fails to enumerate, and the old logger's units are still
+  enabled, so it would start polling the inverter beside the ESP32.
+- **Home Assistant's broker login, the reboot check and `apt full-upgrade`
+  come after the ESP32 is publishing.** None of them is needed for data to
+  reach the database, so they're out of the gap.
+- **The images are pulled and saved on the Mac** and loaded on the Pi
+  (`docker load`), so the gap doesn't depend on registries. Docker itself is
+  installed from Docker's Debian repository during the gap, because that
+  needs the Pi to be running from the SSD. A rehearsal window, written up as
+  optional, does that part before the cutover at the cost of a second short
+  gap.
+- **The old logger's last record is decoded on the Mac**, from the S3
+  archive (`make archive-sync`), which also checks that the last hour was
+  uploaded. The runbook covers both accounts of the last partial hour: the
+  decommission note's (the `SIGTERM` handler gzips it) and the old repo's
+  `docs/MIGRATION.md` (it's left as a `.bin`, to gzip by hand).
+- **What the old repo's CDK code says** is in the runbook's part D: the
+  tracker table is `RETAIN` (deleted by hand), the `SigenSite` → `SigenLive`
+  reference is weak (so nothing but the runbook's order protects it), and
+  `cdk destroy SigenLive` can't select the stack once `live_region` is
+  empty (so it's deleted with CloudFormation).
+
+## 68. The bench network (WP8)
+
+`docs/on-device-checks.md`, "Bench network". A bench board must never share
+a network with the inverter before the cutover: a board that loses
+`fake-modbus` for 120s sweeps its /24 for port 502, which on the home LAN
+finds the inverter. The checks said "the Mac's LAN address" before, which
+would have put it there.
+
+- **The board is cabled straight to the Mac**, on USB-C for power and the
+  console, with Ethernet into a port the Mac shares its Wi-Fi to (Internet
+  Sharing). That gives it DHCP, SNTP through NAT, and a /24 holding only the
+  Mac. USB alone can't stand in for it: the firmware's network is the
+  W5500, and most of the checks are about that path.
+- **Docs only, no tooling** (Zach, 2026-12-29): what the board will need
+  can only be known with it on the bench. The one certain gap, that the dev
+  broker's certificate doesn't name the bench address and the broker only
+  listens on loopback, is covered by commands: make the certificate again
+  with the bench address, and relay the port with `socat` on the Mac,
+  because Colima's VM doesn't have the Mac's addresses to publish on.
+  Checked on the Mac: the certificate command works, and macOS refuses an
+  unprivileged bind to port 502 on a particular address, so `fake-modbus`
+  runs under `sudo` there.
+- **Every bench listener binds the bench address or loopback**, never every
+  interface, and the section ends with an `lsof` check for it.
+
