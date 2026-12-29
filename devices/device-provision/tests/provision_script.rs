@@ -147,3 +147,53 @@ fn provision_writes_a_record_with_a_fresh_certificate_and_keeps_no_key() {
     assert_ne!(second.get(Key::TlsKey), record.get(Key::TlsKey));
     assert_eq!(second.get(Key::ModbusHost), None);
 }
+
+#[test]
+fn settings_only_writes_no_certificate_and_needs_no_ca() {
+    let dir = std::env::temp_dir().join(format!(
+        "home-hub-provision-settings-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("tmp")).unwrap();
+    let scratch = Scratch(dir);
+    let path = |name: &str| scratch.0.join(name);
+    let provision = |args: &[&str], out: &Path| {
+        Command::new(root().join("firmware/sigen-esp32/scripts/provision"))
+            .args(args)
+            .arg("--out")
+            .arg(out)
+            .env("TMPDIR", path("tmp"))
+            // Fails if the script ever makes a certificate, asks 1Password
+            // or flashes.
+            .env("MAKE_CERTS", "/nonexistent/make-certs")
+            .env("OP", "/nonexistent/op")
+            .env("DEVICE_PROVISION", env!("CARGO_BIN_EXE_device-provision"))
+            .env("ESPFLASH", "/nonexistent/espflash")
+            .output()
+            .unwrap()
+    };
+
+    let record_path = path("record.bin");
+    let output = provision(&["--settings-only", "--sample-period", "2"], &record_path);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let record = Record::decode(&fs::read(&record_path).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.keys().collect::<Vec<_>>(), vec![Key::SamplePeriod]);
+    assert_eq!(record.get(Key::SamplePeriod), Some(&b"2"[..]));
+    assert_eq!(fs::read_dir(path("tmp")).unwrap().count(), 0);
+
+    // With nothing to set, it refuses, and writes nothing.
+    let nothing = path("nothing.bin");
+    let output = provision(&["--settings-only"], &nothing);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("needs --modbus-host or --sample-period")
+    );
+    assert!(!nothing.exists());
+}

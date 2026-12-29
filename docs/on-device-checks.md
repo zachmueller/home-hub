@@ -262,8 +262,9 @@ Mac's bench address.
   `modbus_reconnects`.
 - [ ] **NVS**: the serial is saved after the first identity read and survives
   a reboot; `modbus_host` and `sample_period` provisioned through the
-  mailbox (README) take effect on the boot that applies them, and a record
-  that sets only those leaves the serial and the certificate alone.
+  mailbox (README) take effect on the boot that applies them, and a
+  `--settings-only` record (`--sample-period 2`, say) leaves the serial and
+  the certificate alone: the board still logs in afterwards.
 
 ## Watchdog
 

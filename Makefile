@@ -111,8 +111,11 @@ firmware-image: firmware-build ## Write the signed OTA image and its .sha256 to 
 CA ?=
 PROVISION_ARGS ?=
 
-firmware-provision: ## A new client certificate (and PROVISION_ARGS settings) into a USB-connected board's mailbox: CA=<ca folder>
-	@test -n "$(CA)" || { echo "firmware-provision: set CA to the hub's CA folder" >&2; exit 2; }
+firmware-provision: ## A new client certificate (and PROVISION_ARGS settings) into a USB-connected board's mailbox: CA=<ca folder>, or PROVISION_ARGS="--settings-only ..."
+	@case " $(PROVISION_ARGS) " in \
+		*" --settings-only "*) test -z "$(CA)" || { echo "firmware-provision: --settings-only takes no CA" >&2; exit 2; } ;; \
+		*) test -n "$(CA)" || { echo "firmware-provision: set CA to the hub's CA folder" >&2; exit 2; } ;; \
+	esac
 	$(FIRMWARE_DIR)/scripts/provision $(CA) $(PROVISION_ARGS)
 
 # --- The cutover's counter check ----------------------------------------------

@@ -124,6 +124,10 @@ Then reset the board. The log says which keys it set, never their values.
   reset it.
 - **To replace the certificate**, run it again: the new one replaces the old
   in NVS. Revoke the old one if it might be out there.
+- **To change only a setting**, without a new certificate (no CA, and no
+  1Password): `make firmware-provision PROVISION_ARGS="--settings-only
+  --sample-period 2"` (or `--modbus-host <address>`). The board keeps its
+  certificate.
 
 ## Settings in NVS
 
