@@ -3,7 +3,7 @@
 CARGO ?= cargo
 
 .DEFAULT_GOAL := help
-.PHONY: dev-certs firmware-provision firmware-build firmware-image history-import test-import bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl deploy-rehearse deploy-rehearse-down
+.PHONY: dev-certs firmware-provision firmware-build firmware-image history-import test-import bench fake-modbus sim archive-sync golden-fixtures test-golden help check fmt fmt-check clippy test doc image acl export-mapping dev-up dev-up-ha dev-up-router dev-down dev-reset dev-ps test-db test-integration test-acl test-counter-check counter-check deploy-rehearse deploy-rehearse-down
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -114,6 +114,16 @@ PROVISION_ARGS ?=
 firmware-provision: ## A new client certificate (and PROVISION_ARGS settings) into a USB-connected board's mailbox: CA=<ca folder>
 	@test -n "$(CA)" || { echo "firmware-provision: set CA to the hub's CA folder" >&2; exit 2; }
 	$(FIRMWARE_DIR)/scripts/provision $(CA) $(PROVISION_ARGS)
+
+# --- The cutover's counter check ----------------------------------------------
+
+COUNTER_ARGS ?=
+
+counter-check: ## The ESP32's first counters against the old logger's (COUNTER_ARGS="--old FILE"; docs/cutover.md)
+	$(CARGO) run --quiet --release -p counter-check -- $(COUNTER_ARGS)
+
+test-counter-check: dev-up ## counter-check against the dev database (needs Docker)
+	$(WITH_ENV) $(CARGO) test -p counter-check --test dev_database -- --ignored
 
 # --- Broker access rules -----------------------------------------------------
 

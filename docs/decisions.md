@@ -1459,3 +1459,39 @@ writes and shows records, and `firmware/sigen-esp32/scripts/provision`
   with several), installed while the old key is still trusted. After that,
   images signed with the new key alone are accepted. Losing the key means
   the next image has to go over USB.
+
+## 66. `tools/counter-check` (WP8)
+
+Step 6 of the cutover checks that the ESP32's lifetime energy counters
+carry on from the old logger's. `counter-check` does it.
+
+- **The old values are `decode.py --last`'s text**, as the build plan says,
+  run on the Mac over the last synced day with `TZ=UTC` (its time is in the
+  local zone, with no zone printed) and `--fields` set to the six
+  counters' old keys (`counter-check --print-fields`; the default fields
+  hold only two of them). The tool takes the keys and gains from
+  `sigen-core`'s rename table, not a copy.
+- **`decode.py` prints with `%g`, 6 significant digits.** The counters are
+  0.01 kWh steps, so they print exactly below 10,000 kWh (the largest, PV,
+  was about 7,300 at the archive's end) and lose a digit above it. The
+  tool works out each value's rounding from its size and allows for it.
+- **The new values are each counter's first reading after the old
+  record's time**, from the `readings` view. It reads as `analyst`, the
+  role the Mac uses, so it needs no new grant. That role only connects over
+  TLS (decision 62), so the tool connects with rustls (the router's build
+  of it, through `tokio-postgres-rustls`), trusting only `PG_CA_FILE` and
+  checking the certificate names `PG_HOST`, which is `verify-full`.
+  Without `PG_CA_FILE` it only connects to a database on the same machine
+  (the dev stack). Checked against `make deploy-rehearse`: it connects over
+  verified TLS, and a certificate from another CA fails the handshake.
+- **Three checks, and any failure exits 1:**
+  - a counter that fell (beyond the printed value's rounding)
+  - a counter that rose faster than `--max-power-w` (default 20kW, a
+    generous ceiling for a single-phase house) over the gap
+  - **the balance**: energy in (PV, grid import, battery discharge) minus
+    energy out (load, grid export, battery charge). Over the archive's
+    5.5M records it always stayed between −10 and +30 Wh, so it may move by
+    at most 100 Wh across the gap (plus any rounding). That catches a
+    counter read from the wrong register, which the first two can miss.
+- `make test-counter-check` runs it against the dev database, with
+  readings it writes and deletes under a device ID of its own.

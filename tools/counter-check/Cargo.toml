@@ -1,0 +1,23 @@
+[package]
+name = "counter-check"
+version = "0.1.0"
+description = "At the cutover, checks the ESP32's first lifetime energy counters against the old logger's last ones"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+# The six counters, and their old register keys, come from the rename table.
+sigen-core = { path = "../../devices/sigen-core" }
+time = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+tokio-postgres = "0.7"
+# `analyst` reaches the Pi's Postgres over TLS only, verified against the
+# hub's CA (decision 62). Same rustls build as the router's.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+tokio-postgres-rustls = "0.13"
