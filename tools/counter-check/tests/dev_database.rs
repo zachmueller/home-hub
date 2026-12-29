@@ -99,9 +99,16 @@ async fn checks_the_first_readings_after_the_old_record() {
             .await
             .unwrap();
         let old_wh = old_kwh[i] * 1000.0;
-        // One before the old record, which must be ignored, and two after
-        // it, of which only the first is checked.
-        for (offset_s, value) in [(-60.0, 1.0), (300.0, old_wh + rise_wh[i]), (360.0, 2.0)] {
+        // One before the old record and one within its second (decode.py
+        // cuts its time to the second, so that's the record itself, as an
+        // import would store it), which must both be ignored, and two
+        // after it, of which only the first is checked.
+        for (offset_s, value) in [
+            (-60.0, 1.0),
+            (0.6, 3.0),
+            (300.0, old_wh + rise_wh[i]),
+            (360.0, 2.0),
+        ] {
             owner
                 .execute(
                     "INSERT INTO sensor_readings (time, series_id, value) \

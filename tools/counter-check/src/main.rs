@@ -182,17 +182,22 @@ fn tls_config(ca: PathBuf) -> Result<rustls::ClientConfig> {
         .with_no_client_auth())
 }
 
-/// Each counter's first reading after `after_s`.
-async fn first_readings(client: &Client, device_id: &str, after_s: i64) -> Result<Vec<NewReading>> {
+/// Each counter's first reading after the old record at `old_s`.
+///
+/// `decode.py` prints the record's time cut to the second, so the record
+/// itself was up to a second later. Readings from before `old_s + 1` are
+/// left out, so an imported copy of the old logger's last row is never
+/// taken for the ESP32's.
+async fn first_readings(client: &Client, device_id: &str, old_s: i64) -> Result<Vec<NewReading>> {
     let sensors: Vec<String> = counters().iter().map(|f| f.sensor_id.to_owned()).collect();
     let rows = client
         .query(
             "SELECT DISTINCT ON (sensor_id) \
                     sensor_id, extract(epoch FROM time)::float8, value \
              FROM readings \
-             WHERE device_id = $1 AND sensor_id = ANY($2) AND time > to_timestamp($3::float8) \
+             WHERE device_id = $1 AND sensor_id = ANY($2) AND time >= to_timestamp($3::float8) \
              ORDER BY sensor_id, time",
-            &[&device_id, &sensors, &(after_s as f64)],
+            &[&device_id, &sensors, &(old_s as f64 + 1.0)],
         )
         .await
         .context("reading the first counters")?;
