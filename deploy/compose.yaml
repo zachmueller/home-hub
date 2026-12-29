@@ -137,6 +137,33 @@ services:
       timescaledb:
         condition: service_healthy
 
+  # A one-off, after the cutover: the old logger's archive into the
+  # database (docs/cutover.md, part E). Like migrate, it reaches Postgres
+  # over its Unix socket and has no network. It writes as `router`, through
+  # the router's staging tables, and as the owner decompresses and refreshes
+  # what it touched. The archive is read-only.
+  history-import:
+    image: home-hub/router
+    profiles: ["tools"]
+    entrypoint: ["/usr/local/bin/history-import", "--archive", "/archive", "--router-config", "/etc/router/router.toml"]
+    mem_limit: 256m
+    network_mode: none
+    environment:
+      PG_HOST: /var/run/postgresql
+      PG_PORT: "5432"
+      PG_DATABASE: ${PG_DATABASE:?set in .env}
+      PG_OWNER_USER: ${PG_OWNER_USER:?set in .env}
+      PG_OWNER_PASSWORD_FILE: /run/secrets/pg_owner_password
+      PG_ROUTER_PASSWORD_FILE: /run/secrets/pg_router_password
+    secrets: [pg_owner_password, pg_router_password]
+    volumes:
+      - pg-socket:/var/run/postgresql
+      - ./router.toml:/etc/router/router.toml:ro
+      - ${HUB_DATA_DIR:?set in .env}/sigen-archive:/archive:ro
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+
   router:
     <<: *defaults
     # Built on the Mac with `make image` and loaded here with `docker load`.

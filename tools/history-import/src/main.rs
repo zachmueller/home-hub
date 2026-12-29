@@ -1,4 +1,4 @@
-//! `history-import`: the old logger's archive into the dev TimescaleDB.
+//! `history-import`: the old logger's archive into TimescaleDB.
 //!
 //! ```text
 //! history-import --before UTC --from YYYY-MM-DD [--to YYYY-MM-DD]
@@ -26,7 +26,11 @@
 //! `source = 'legacy'`. The owner decompresses a day's chunk first if it's
 //! compressed, and refreshes the continuous aggregates over it afterwards.
 //!
-//! It only runs against a database on this machine (WP6: the dev stack).
+//! It only runs against a database on this machine: `PG_HOST` is loopback
+//! (the dev stack), or a Unix socket directory (the Pi, in the `history-import`
+//! container, which has no network: `docs/cutover.md`, part E). Either
+//! password can come from a file instead, named by `PG_ROUTER_PASSWORD_FILE`
+//! or `PG_OWNER_PASSWORD_FILE` (Compose secrets).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -116,6 +120,22 @@ fn env(name: &str) -> Result<String> {
         .with_context(|| format!("{name} isn't set (run it with `make history-import`)"))
 }
 
+/// `name`'s value, or the contents of the file `<name>_FILE` names.
+fn secret(name: &str) -> Result<String> {
+    match std::env::var(format!("{name}_FILE")) {
+        Ok(path) if !path.is_empty() => Ok(std::fs::read_to_string(&path)
+            .with_context(|| format!("{name}_FILE: reading {path}"))?
+            .trim_end_matches(['\r', '\n'])
+            .to_owned()),
+        _ => env(name),
+    }
+}
+
+/// Whether `host` is this machine: loopback, or a Unix socket directory.
+fn is_this_machine(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "::1") || host.starts_with('/')
+}
+
 fn utc_day(s: i64) -> String {
     sigen_archive::archive::date_of(s as f64)
 }
@@ -149,8 +169,11 @@ async fn run(args: Result<Args>) -> Result<()> {
     let mut target = None;
     if !args.dry_run {
         let host = env("PG_HOST")?;
-        if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1") {
-            bail!("PG_HOST is {host}: this runs against the dev database on this machine only");
+        if !is_this_machine(&host) {
+            bail!(
+                "PG_HOST is {host}: this only runs against a database on this machine \
+                 (loopback, or a Unix socket directory)"
+            );
         }
         let port: u16 = env("PG_PORT")?.parse().context("PG_PORT")?;
         let database = env("PG_DATABASE")?;
@@ -159,7 +182,7 @@ async fn run(args: Result<Args>) -> Result<()> {
             port,
             database: database.clone(),
             user: "router".to_owned(),
-            password: env("PG_ROUTER_PASSWORD")?,
+            password: secret("PG_ROUTER_PASSWORD")?,
         };
         let db = Db::connect(&info).await?;
         let registry = Mutex::new(Registry::default());
@@ -169,7 +192,7 @@ async fn run(args: Result<Args>) -> Result<()> {
             .port(port)
             .dbname(&database)
             .user(env("PG_OWNER_USER")?)
-            .password(env("PG_OWNER_PASSWORD")?)
+            .password(secret("PG_OWNER_PASSWORD")?)
             .application_name("history-import")
             .connect(tokio_postgres::NoTls)
             .await
@@ -364,4 +387,19 @@ async fn write_day(
             .with_context(|| format!("refreshing {view}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_this_machine_is_allowed() {
+        for host in ["127.0.0.1", "localhost", "::1", "/var/run/postgresql"] {
+            assert!(is_this_machine(host), "{host}");
+        }
+        for host in ["192.0.2.10", "timescaledb", "db.example.invalid", ""] {
+            assert!(!is_this_machine(host), "{host}");
+        }
+    }
 }

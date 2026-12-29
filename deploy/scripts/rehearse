@@ -209,6 +209,25 @@ checks() {
     check "a device can't publish as another device" 0 \
         "$(owner_sql "select count(*) from readings where device_id = 'other_device'")"
 
+    echo "The history import"
+    # The golden tests' sunny fixture, as the archive in the data folder.
+    # It goes in through a container, like prepare-data-dir's files.
+    fixture="$repo/tools/sigen-archive/tests/fixtures/sunny"
+    tar -C "$fixture" -cf - sigen-20261018-08c047b8.manifest.json sigen-20261018T115351-08c047b8.bin.gz |
+        docker run --rm -i -v "$data_dir:/data" "$image" \
+            sh -c 'mkdir -p /data/sigen-archive && tar -x -C /data/sigen-archive && chmod -R a+rX /data/sigen-archive'
+    # The `inserted` column of the day's line.
+    import_day() {
+        compose run --rm -T history-import --before 2026-10-18T00:00:00Z --from 2026-10-17 2>&1 |
+            awk '$1 == "20261017" { print $4 }'
+    }
+    inserted=$(import_day)
+    case "$inserted" in ''|*[!0-9]*|0) imported="no ($inserted)" ;; *) imported=yes ;; esac
+    check "it imports the archive over the socket, with no network" yes "$imported"
+    check "a second run inserts nothing" 0 "$(import_day)"
+    check "the rows are in the database" yes \
+        "$(owner_sql "select case when count(*) > 0 then 'yes' else 'no' end from readings where device_id = 'sigen_inverter' and sensor_id = 'pv_power_w' and time >= '2026-10-17T23:00:00Z' and time < '2026-10-18T00:00:00Z'")"
+
     echo "Home Assistant"
     if compose exec -T homeassistant python -m homeassistant --script check_config -c /config 2>&1 |
         grep -qiE 'error|invalid|failed'; then config=errors; else config=valid; fi

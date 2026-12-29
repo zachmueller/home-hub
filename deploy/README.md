@@ -15,7 +15,10 @@ data folder. See `docs/security.md`.
 | `firmware` | `nginx` | 32MB | The LAN, on `FIRMWARE_PORT` |
 
 `migrate` is a one-off that isn't started by `up`. It applies the database
-migrations and sets the role passwords.
+migrations and sets the role passwords. So is `history-import`, which loads
+the old logger's archive from `$HUB_DATA_DIR/sigen-archive` once, after the
+cutover (`docs/cutover.md`, part E). Both have no network, and reach
+Postgres over its Unix socket.
 
 ## Rehearse it first
 
