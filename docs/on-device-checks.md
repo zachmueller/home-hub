@@ -15,13 +15,21 @@ the cutover: use the [bench network](#bench-network). Flashing commands are in
 
 ## Open tasks for Zach
 
-- [ ] **Check the W5500 pinout on the boards that arrive.** WP7 took the pins
+- [x] **Check the W5500 pinout on the boards that arrive.** WP7 took the pins
   from Waveshare's wiki and the board's schematic, which agree (MISO 12,
   MOSI 11, SCLK 13, CS 14, RST 9, INT 10; `firmware/sigen-esp32/src/net.rs`).
   Before the first flash, check them against the documentation or silkscreen
   that comes with both boards (SKU 28972 and the PoE SKU 28771), in case the
   board revision differs. If they don't match, change `src/net.rs` and
   rebuild before flashing.
+  Done 2026-12-31: neither board came with documentation. The two are the
+  same board, and the PoE SKU only adds a PoE module shipped separately, to
+  be fitted to the board's PoE header. The silkscreen labels the header pins only, and
+  leaves IO9–IO14 off the headers, which fits the W5500 using them on the
+  board. It can't show which of them is which, so the
+  [W5500 pins](#board) check on the bench is what confirms the mapping. A
+  wrong pin there fails safely: the driver doesn't start or the link stays
+  down.
 
 ## Bench network
 
