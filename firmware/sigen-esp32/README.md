@@ -66,8 +66,9 @@ command's `version`. So bump it before each release.
 
 ## Flashing (bench checks only)
 
-Nothing has been flashed yet. These are the commands the on-device checks
-(`docs/on-device-checks.md`) will use. The first flash must be over USB, and
+The spare board was flashed with these on 2026-12-31, and the production
+board hasn't been yet. These are the commands the on-device checks
+(`docs/on-device-checks.md`) use. The first flash must be over USB, and
 must write this crate's bootloader and partition table, not `espflash`'s
 built-in ones: the built-in bootloader has no rollback, and the built-in table
 has no OTA slots. Neither can be changed over the air afterwards.

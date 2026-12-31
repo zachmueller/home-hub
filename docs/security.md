@@ -1,9 +1,9 @@
 # Credentials and transport security
 
 How the hub handles passwords, keys and certificates, decided and built
-before any hardware arrived. Nothing has been flashed to a board yet, so the
-bootloader, the partition table and every eFuse are still unset. They become
-fixed at the first USB flash, and the [last section](#fixed-at-the-first-flash)
+before any hardware arrived. Only the spare dev board has been flashed
+(2026-12-31). On the production board the bootloader, the partition table
+and every eFuse are still unset. They become fixed at its first USB flash, and the [last section](#fixed-at-the-first-flash)
 lists what that fixes.
 
 Zach's answers to open questions 11 to 19 are decisions 57 and 58. The work
