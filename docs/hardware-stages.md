@@ -11,8 +11,8 @@ the board checks in `docs/on-device-checks.md`, and the cutover's steps in
 |---|---|---|---|
 | 0 | Review the cutover runbook | You | Nothing |
 | 1 | Unpack and check the parts | You | The parts |
-| 2 | Bench checks on the spare board, part 1 | Agent, with you at the bench | Stage 1, the spare board, the bench network |
-| 3 | Bench checks on the spare board, part 2 | Agent, with you at the bench | Stage 2 |
+| 2 | Bench checks on the spare board, part 1 (done 2026-12-31) | Agent, with you at the bench | Stage 1, the spare board, the bench network |
+| 3 | Bench checks on the spare board, part 2 (done 2026-12-31) | Agent, with you at the bench | Stage 2 |
 | 4 | Ready for the cutover | You and an agent | Stage 3, the production board, the SSD, the old Pi |
 | 5 | The cutover | You, with an agent on the Mac | Stage 4 |
 | 6 | The AWS decommission | You, with an agent reviewing | A day or so of good data after stage 5 |
@@ -89,6 +89,12 @@ No agent needed. Check:
 
 ## Stage 2: bench checks on the spare board, part 1
 
+**Done 2026-12-31**, with stage 3, in one day: every spare-board check in
+`docs/on-device-checks.md` is ticked, with what was seen. The setup and the
+prompt below are as first written. For another bench run, use stage 4's
+setup and `docs/on-device-checks.md`'s bench section, which have what the
+day taught.
+
 **Hardware, set up before starting the session:**
 
 1. The **spare board** (SKU 28972) connected to the Mac by **USB-C** (power,
@@ -149,6 +155,11 @@ steps, and don't push. Stop after the TLS checks and summarise.
 
 ## Stage 3: bench checks on the spare board, part 2
 
+**Done 2026-12-31** (see stage 2). Two results changed the design: the
+signing key changes over USB only, and a retained command is refused only
+after a reconnect (decision 72). The key change over USB and the memory
+check were finished the same day.
+
 **Hardware:** as stage 2, still set up. Stay nearby: some checks need you
 to pull and replace the Ethernet cable, or to power-cycle the board.
 
@@ -194,14 +205,40 @@ anything still unchecked.
 
 **Hardware, set up before starting the session:**
 
-1. The **production board** (SKU 28771) on USB-C to the Mac, and, for its
-   short bench run only, on the bench network as in stage 2. After its
-   production flash, its Ethernet stays unplugged until the cutover.
-2. The **SSD** in its adapter, plugged into the Mac (for step A4).
-3. The **old Pi** running the old logger as usual, reachable from the Mac
-   over SSH, for steps A3 and A5. You run everything on it.
-4. 1Password, the AWS login (`aws sso login --profile solar`) and the home
+1. **Two Macs**, unless yours has no endpoint security software. The **main
+   Mac** keeps the repo, the dev stack (Colima), 1Password, the CA folder
+   and the AWS login, and the session runs there. The **bench Mac** has no
+   endpoint security software: on a Mac that has it, rediscovery's sweep
+   looks like a port scan, and the stage 2 run had the board's connections
+   blocked (`docs/on-device-checks.md`, "Bench network"). The bench Mac
+   needs key-based SSH from the main Mac, `socat` and `espflash` (Homebrew),
+   Python with `pyserial` and `esptool`, a `fake-modbus` built for it, and
+   the replay day from the archive (`make archive-sync DAYS=20261018`).
+   With one Mac, it does both, and the tunnel below isn't needed.
+2. **The bench port**, on the bench Mac: an Ethernet port that isn't on the
+   home LAN, with **IPv4 off** (System Settings → Network → the port →
+   Details… → TCP/IP) and **IPv6 off**. The menu offers only Link-local
+   only, so use `sudo networksetup -setv6off "<the port's service name>"`.
+   Then **Internet Sharing** from Wi-Fi to it (`docs/on-device-checks.md`,
+   "Bench network", step 1).
+3. The **production board** (SKU 28771) on **USB-C** to the bench Mac, and
+   its Ethernet cabled straight to the bench port, for its short bench run
+   only. It's fresh from Waveshare, so its demo firmware stops `espflash`
+   resetting it: be ready to hold BOOT, press and release RESET, then
+   release BOOT. After its production flash, its Ethernet stays unplugged
+   until the cutover.
+4. The **SSD** in its adapter, plugged into the main Mac (A2's chip check,
+   and A4).
+5. The **old Pi** running the old logger as usual, reachable from the main
+   Mac over SSH, for steps A3 and A5. You run everything on it.
+6. 1Password, the AWS login (`aws sso login --profile solar`) and the home
    router's admin page to hand: those steps are yours.
+7. **Stage 1's open items**, if they're still open: the adapter's chip (A2),
+   the printed enclosure, and Mosquitto's clients on the main Mac (`brew
+   install mosquitto`, A15).
+8. Stay nearby: the session needs you for the `sudo` commands on the bench
+   Mac (`fake-modbus` on port 502, a packet capture if wanted), the buttons,
+   the cables, and the go-ahead before the first flash.
 
 **Covers** `docs/cutover.md` part A (A2 to A16) and `docs/on-device-checks.md`,
 "The production board, before the cutover". The order the runbook gives:
@@ -217,12 +254,14 @@ bench check (stages 2 and 3).
 
 Read these first: home-hub/docs/hardware-stages.md, docs/cutover.md (all of
 it), docs/on-device-checks.md ("Bench network" and "The production board,
-before the cutover"), deploy/README.md, firmware/sigen-esp32/README.md and
-docs/security.md.
+before the cutover"), deploy/README.md, firmware/sigen-esp32/README.md,
+docs/security.md, and decisions 65, 68 and 72 in docs/decisions.md.
 
 The hardware is set up as the stage describes: the production board on
-USB-C (on the bench network for its bench run), the SSD in its adapter on
-the Mac, and the old Pi reachable over SSH.
+USB-C to the bench Mac (ssh <login on the bench Mac>), its Ethernet on the
+bench port, with that port's IPv4 and IPv6 off and Internet Sharing on; the
+SSD in its adapter on this Mac; and the old Pi reachable over SSH. Stage 1's
+open items: <done / what's still open>.
 
 Take me through A2 to A16 in the runbook's order. Run the steps that need no
 secrets and don't touch the old Pi yourself: the production board's bench
@@ -232,20 +271,50 @@ A11: the passwords, .env, the CA's key, the hub's certificates, the signing
 key and the signed production image), and everything on the old Pi or the
 router's admin page, give me the exact command or step, and wait while I do
 it. Then check the result where you can without the secret (for example,
-that the image is signed: espsecure signature_info_v2).
+that the image is signed: espsecure signature_info_v2, and that its key
+isn't the bench key).
+
+The bench run, as "Bench network" says for a second Mac:
+1. Start the dev stack here (colima start, make dev-up-router), with a
+   broker certificate that names the bench address. Tunnel the broker to
+   the bench Mac's loopback (ssh -N -R), and relay it there with socat from
+   the bench address. Run anything long-lived on the bench Mac as
+   `ssh -tt <bench Mac> 'exec …'`, so stopping it here stops it there.
+2. fake-modbus and any packet capture need root on the bench Mac: give me
+   the sudo commands, and wait. fake-modbus's control port is its bind port
+   + 1, so 127.0.0.1:503 with --bind <bench address>:502.
+3. Before the board's Ethernet goes in, show me `netstat -anp tcp | grep
+   LISTEN` on the bench Mac (not lsof: without sudo it misses root's
+   sockets). Every listener must be loopback or the bench address, never *.
+4. Flash and provision it with the bench build and its throwaway key, as for
+   the spare. Use `espflash --after hard-reset`, and open the console
+   without a reset: a console that resets the board straight after an
+   `--after no-reset` write can lock up the USB link until a power cycle.
+
+The production flash needs no network, so do it on this Mac, where the CA
+and the vault are, and the provisioning record (which holds the device's
+key) never leaves it: I move the board's USB-C here, with its Ethernet
+unplugged. Decision 72: the image signed with the vault's key, written at
+ota_0 with nvs and otadata erased, is the only key the board trusts over
+the air from then on; a key change, or a lost key, means a USB flash.
 
 Rules: never connect to the real inverter. The production board's bench run
 is on the bench network only, and after its production flash its Ethernet
 stays unplugged. Its first boot burns an eFuse: show me espefuse.py summary
 and wait for my go-ahead before its first flash. Don't use the real
-1Password vault yourself. Don't run anything on the old Pi. Leave the old
-repo alone. Real addresses, MACs and IDs go in ../data/cutover/ and the
-ignored .env files, never in the repo.
+1Password vault yourself. Don't run anything on the old Pi. Never publish a
+retained message on cmd/ (decision 72). Leave the old repo alone. The repo
+is public: real addresses, MACs, hostnames and IDs go in ../data/cutover/
+and the ignored .env files, never in the repo. Tell me when you need me to
+move a cable, press a button, power-cycle the board or type a sudo
+password, and wait.
 
 Tick the production board's boxes in docs/on-device-checks.md. Fix
 docs/cutover.md wherever a step turns out wrong, run `make check`, commit,
-and don't push. Finish with a list of what's ready and what isn't, checked
-against part A.
+and don't push. At the end, stop everything you started (the tunnel, the
+bench Mac's relay and image server, Colima), tell me what to stop myself
+and to turn Internet Sharing off, and list what's ready and what isn't,
+checked against part A.
 ```
 
 ## Stage 5: the cutover
@@ -260,8 +329,18 @@ against part A.
 2. Time for the gap: about half an hour from C1 to C9, then an hour or so
    of checks. Start just before the old logger's hourly rotation (about :50
    local time).
-3. The Mac where it can reach the Pi (and, for the fallback in C11, the
-   board, by USB-C).
+3. The main Mac where it can reach the Pi: it has 1Password, the CA folder
+   and the `admin` certificate. The bench network and the tunnel aren't
+   needed: from C9 the board is on the home LAN, with the Pi and the
+   inverter.
+4. For C11's fallback, either Mac and a USB-C cable to the board: it needs
+   only USB, and `--settings-only` needs no CA or 1Password.
+5. Expect that a Mac with endpoint security on the home LAN may raise an
+   alert if the board ever loses the inverter for 120s: rediscovery then
+   sweeps the LAN's /24 for port 502, which looks like a port scan (stage
+   2). The board never needs that Mac, so the hub isn't affected, but a
+   sweep means something's wrong, and the session treats it as a reason to
+   stop.
 
 **Covers** `docs/cutover.md` part C. You do the physical steps and everything
 on the Pi, in AWS and in 1Password. The session runs the Mac-side steps,
@@ -272,7 +351,7 @@ Stage 5 of home-hub/docs/hardware-stages.md: the cutover, which is
 docs/cutover.md part C. Part A is done (stage 4). I'm about to start C1.
 
 Read docs/cutover.md (all of it, including the rollback), deploy/README.md
-and docs/decisions.md (decisions 66, 67, 69 and 71) first, then tell me
+and docs/decisions.md (decisions 66, 67, 69, 71 and 72) first, then tell me
 you're ready.
 
 Keep track of where we are in C1 to C16 and of the gap's length, and tell
@@ -284,12 +363,19 @@ physical steps, and anything that reads 1Password (C10's counter-check
 under op run). For those, give me the exact command and read back the
 output I paste.
 
+Decision 72 matters twice. C14's smoke-test update is signed with the
+vault's key, the one the board trusts; if it's refused with a signature
+error, only a USB flash fixes it, so stop and tell me rather than retry.
+And never publish a retained message on cmd/ or ha/sigen_inverter/set:
+a retained command published while the board is connected is acted on.
+
 Rules: the old logger and the ESP32 must never poll the inverter at the
-same time. If we roll back, the ESP32's Ethernet comes out first. Don't run
-anything in AWS except the archive sync, and leave the old repo alone
-(decode.py is read-only, and runs with PYTHONDONTWRITEBYTECODE=1 from
-outside it). Real addresses and the cutover time go in ../data/cutover/,
-not the repo.
+same time. If we roll back, the ESP32's Ethernet comes out first. If the
+board's log or health shows a rediscovery sweep (modbus_rediscoveries
+counting), treat it as a stop condition. Don't run anything in AWS except
+the archive sync, and leave the old repo alone (decode.py is read-only, and
+runs with PYTHONDONTWRITEBYTECODE=1 from outside it). Real addresses and
+the cutover time go in ../data/cutover/, not the repo.
 
 If a step's output isn't what the runbook expects, stop, say so, and help me
 choose: fix it, wait, or roll back. Afterwards, write the C15 docker stats
