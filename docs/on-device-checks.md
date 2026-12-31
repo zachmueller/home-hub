@@ -505,14 +505,18 @@ first boot burns its eFuse too.
 - [ ] **The production flash.** From here until the cutover, its Ethernet
   stays unplugged: it's provisioned with the inverter's address. The
   README's first-flash commands, with the production image (`docs/cutover.md`,
-  step A11). Erasing `nvs` and `otadata` also clears the bench run's
-  certificate and settings. Then provision it from the hub's CA:
+  step A11), signed with the vault's key. Erasing `nvs` and `otadata` also
+  clears the bench run's certificate and settings. From then on the board
+  takes updates signed with the vault's key only, and changing that key
+  means a USB flash like this one (decision 72). Then provision it from the
+  hub's CA:
 
   ```sh
   make firmware-provision CA=<the hub's CA folder> PROVISION_ARGS="--modbus-host <the inverter's wired address>"
   ```
 
-  Reset it, and with `espflash monitor` check: it's running from `ota_0`;
-  "HMAC Key already present"; the provisioning log names `tls_cert, tls_key,
-  modbus_host`; and there's no link. Power it off, and keep it unplugged from
+  Reset it, and with `espflash monitor` check: it's running from `ota_0`; `NVS
+  partition "nvs" is encrypted` (ESP-IDF 5.5 doesn't log "HMAC Key already
+  present"); the provisioning log names `tls_cert, tls_key, modbus_host`;
+  and there's no link. Power it off, and keep it unplugged from
   any network until step C9 of the cutover.
