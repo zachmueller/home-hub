@@ -496,12 +496,24 @@ it.
 The PoE board (SKU 28771), once the spare has passed everything above. Its
 first boot burns its eFuse too.
 
-- [ ] **A short bench run**: the bench build, flashed and provisioned as for
+- [x] **A short bench run**: the bench build, flashed and provisioned as for
   the spare. It boots, gets a link and an address on the bench network, logs
   in to the dev broker and publishes what `fake-modbus` serves.
-- [ ] **Its Ethernet MAC**, from `/var/db/dhcpd_leases`, for its DHCP
+  Done 2027-01-01, on a second Mac, with the bench image the spare ran. Its
+  eFuses before matched the spare's (bar per-chip calibration), and its
+  first boot burned key block 5 (`BURN BLOCK9 - OK`), opened NVS encrypted
+  and applied the record. Ethernet went in after that boot: a 100Mb full
+  duplex link, DHCP, the dev broker, SNTP, then `fake-modbus`, with `state`
+  every second, `ota_state` `ok`, `free_heap_bytes` 2.35MB, a p95 of 14ms
+  and no rejected messages. Unlike the spare, it didn't need the BOOT
+  button for `espflash`, but every USB-triggered reset into the app (the
+  last write's `--after hard-reset`, and a console reset) came up in the
+  ROM's download mode (`boot:0x23`), and only RESET started the app.
+- [x] **Its Ethernet MAC**, from `/var/db/dhcpd_leases`, for its DHCP
   reservation (`docs/cutover.md`, step A5). Write it in `../data/cutover/`,
   not in the repo.
+  Done 2027-01-01: the chip's base MAC + 3, as on the spare, and the same
+  in the boot log and the lease.
 - [ ] **The production flash.** From here until the cutover, its Ethernet
   stays unplugged: it's provisioned with the inverter's address. The
   README's first-flash commands, with the production image (`docs/cutover.md`,
