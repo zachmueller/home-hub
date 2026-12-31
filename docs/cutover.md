@@ -39,7 +39,8 @@ inverter, and the production ESP32 stays off every network.
   the switch port nearest the inverter (confirmed to supply 802.3af PoE), a
   USB-C cable, and the board's printed enclosure, with ventilation. Check the
   adapter's chip: plug it into the running Pi and run `lsusb` (or on the Mac,
-  `system_profiler SPUSBDataType`). Note its vendor and product IDs.
+  `system_profiler SPUSBHostDataType`, or `SPUSBDataType` before macOS 26).
+  Note its vendor and product IDs.
   - ASMedia (`174c:…`) works well on the Pi 4: nothing to do.
   - JMicron (`152d:…`) is often unreliable over UAS: plan to add the quirk
     in A4.
@@ -67,7 +68,11 @@ inverter, and the production ESP32 stays off every network.
   Pi 4, Raspberry Pi OS Lite (64-bit), the SSD (through its adapter) as the
   storage. In the OS customisation: a hostname, a user whose password goes
   in the `Smart Home Hub` vault, SSH with your public key only (no password
-  login), time zone `Pacific/Auckland`, and no Wi-Fi.
+  login), time zone `Pacific/Auckland`, and no Wi-Fi. The key is the one on
+  the Mac that runs the cutover's Mac-side steps (C6 and C14 `scp` from it):
+  if you image the SSD on another Mac, paste that one in, not Imager's
+  default. Choose the storage by its size (480GB) if the Mac has other
+  external disks.
   - If A2 found a JMicron chip, open `cmdline.txt` on the SSD's `bootfs`
     volume on the Mac, and put `usb-storage.quirks=<vid>:<pid>:u` (A2's IDs)
     at the start of its one line, followed by a space.

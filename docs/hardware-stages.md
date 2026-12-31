@@ -79,13 +79,18 @@ No agent needed. Check:
   silkscreen that came with them: the open task at the top of
   `docs/on-device-checks.md`. Write down any difference. Stage 2 changes
   the firmware before its first flash if there is one.
-- [ ] **The adapter's chip**: plug the SSD's adapter into the Mac and run
-  `system_profiler SPUSBDataType`. Note its vendor and product IDs
-  (`docs/cutover.md`, step A2). ASMedia is good. JMicron needs the quirk in
-  step A4.
+- [x] **The adapter's chip**: plug the SSD's adapter into the Mac and run
+  `system_profiler SPUSBHostDataType` (`SPUSBDataType` before macOS 26).
+  Note its vendor and product IDs (`docs/cutover.md`, step A2). ASMedia is
+  good. JMicron needs the quirk in step A4.
+  Done 2026-12-31: ASMedia (an ASM1153), so A4 needs no quirk. On the Mac
+  it linked at 480Mb/s, which is the Mac's port or cable: C4's `lsusb -t`
+  checks it runs at USB 3 speed on the Pi.
 - [ ] **The enclosure**: printed, with ventilation, for the production board.
-- [ ] **The Mac's tools**: `brew install socat mosquitto`, and Raspberry Pi
-  Imager. The ESP toolchain is already installed (`docs/toolchain.md`).
+- [ ] **The Mac's tools**: `brew install socat mosquitto` on the Mac that
+  runs the cutover, and Raspberry Pi Imager (`brew install --cask
+  raspberry-pi-imager`) on the Mac that images the SSD. The ESP toolchain is
+  already installed (`docs/toolchain.md`).
 
 ## Stage 2: bench checks on the spare board, part 1
 
@@ -227,8 +232,12 @@ anything still unchecked.
    resetting it: be ready to hold BOOT, press and release RESET, then
    release BOOT. After its production flash, its Ethernet stays unplugged
    until the cutover.
-4. The **SSD** in its adapter, plugged into the main Mac (A2's chip check,
-   and A4).
+4. The **SSD** in its adapter, plugged into the bench Mac (or any Mac
+   whose restrictions don't get in the way of imaging a disk), with
+   Raspberry Pi Imager installed there, for A4. In A4's customisation, the
+   SSH key must be the **main Mac's** public key (`~/.ssh/id_*.pub` there),
+   since the session's `scp` in C6 and C14 runs from it. Imager's "use my
+   key" offers the bench Mac's own. Add both if you want SSH from either.
 5. The **old Pi** running the old logger as usual, reachable from the main
    Mac over SSH, for steps A3 and A5. You run everything on it.
 6. 1Password, the AWS login (`aws sso login --profile solar`) and the home
@@ -260,7 +269,8 @@ docs/security.md, and decisions 65, 68 and 72 in docs/decisions.md.
 The hardware is set up as the stage describes: the production board on
 USB-C to the bench Mac (ssh <login on the bench Mac>), its Ethernet on the
 bench port, with that port's IPv4 and IPv6 off and Internet Sharing on; the
-SSD in its adapter on this Mac; and the old Pi reachable over SSH. Stage 1's
+SSD in its adapter on the bench Mac, for A4, which I do there with
+Raspberry Pi Imager; and the old Pi reachable over SSH. Stage 1's
 open items: <done / what's still open>.
 
 Take me through A2 to A16 in the runbook's order. Run the steps that need no
