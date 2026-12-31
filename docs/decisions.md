@@ -1512,6 +1512,11 @@ carry on from the old logger's. `counter-check` does it.
   rollback. With `BOOT_ORDER=0xf14` the Pi falls back to the SD card if the
   SSD ever fails to enumerate, and the old logger's units are still
   enabled, so it would start polling the inverter beside the ESP32.
+  2027-01-01: the old Pi turned out to boot from a USB stick, with no SD
+  card, on the bootloader's default order, so Zach skipped A3's
+  `BOOT_ORDER` change. The reason stands for the stick, which comes out
+  before the SSD goes in: with both plugged in, the Pi boots whichever it
+  finds first.
 - **Home Assistant's broker login, the reboot check and `apt full-upgrade`
   come after the ESP32 is publishing.** None of them is needed for data to
   reach the database, so they're out of the gap.

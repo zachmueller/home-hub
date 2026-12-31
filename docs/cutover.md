@@ -76,24 +76,29 @@ inverter, and the production ESP32 stays off every network.
     in A4.
   - Anything else: try it as it is, and add the quirk if `dmesg` shows UAS
     errors or resets after C4.
-- **A3. The Pi's bootloader**, on the running old Pi, just after the old
-  logger's hourly rotation (its file names are `sigen-<date>THH5…`, so at
-  about :51 local time):
+- **A3. How the Pi boots**, on the running old Pi. Nothing here changes
+  anything:
 
   ```sh
-  vcgencmd bootloader_version
-  sudo rpi-eeprom-update          # says whether a newer one is available
-  sudo rpi-eeprom-update -a       # only if it is
-  sudo -E rpi-eeprom-config --edit
-  #   set BOOT_ORDER=0xf14, save
-  sudo reboot
+  lsblk -o NAME,SIZE,TRAN,MOUNTPOINT   # what / is on
+  vcgencmd bootloader_version; vcgencmd bootloader_config
+  sudo rpi-eeprom-update               # reports only, without -a
   ```
 
-  `0xf14` is read right to left: USB first (4), then the SD card (1), then
-  start again (f). With no SSD plugged in it falls through to the SD card, so
-  the old logger comes back. That costs a minute or two of its data. After
-  the reboot, `vcgencmd bootloader_config | grep BOOT_ORDER` shows `0xf14`,
-  and the old logger's `bin/status.sh` is healthy.
+  Checked 2027-01-01: **the old Pi has no SD card.** It runs from a USB
+  stick (`/dev/sda`, `TRAN usb`, mounted at `/` and `/boot/firmware`), its
+  bootloader is up to date, and its config sets no `BOOT_ORDER`, so it has
+  the default, which tries the SD card, finds none, and boots USB. So it
+  needs no bootloader change: at C4 the SSD takes the stick's place, and the
+  stick is the rollback. The old logger's `ExecStart` and
+  `WorkingDirectory` (`systemctl show sigen-logger.service`) give
+  `<old logger>`.
+
+  Only if it ever boots from an SD card instead: just after the old
+  logger's rotation, `sudo rpi-eeprom-config --apply` a copy of
+  `rpi-eeprom-config`'s output with `BOOT_ORDER=0xf14` (USB first, then
+  the SD card, then start again), then `sudo reboot`, which costs a minute
+  or two of data.
 - **A4. Pi OS onto the SSD**, on the Mac, with Raspberry Pi Imager: Raspberry
   Pi 4, Raspberry Pi OS Lite (64-bit), the SSD (through its adapter) as the
   storage. In the OS customisation: a hostname, a user whose password goes
@@ -110,14 +115,18 @@ inverter, and the production ESP32 stays off every network.
 - **A5. DHCP reservations**, in the home router:
   - the Pi: its MAC from `cat /sys/class/net/eth0/address` on the old Pi
     (the same hardware, so the same MAC from the SSD). Its address is
-    `<HUB_BIND_IP>`.
+    `<HUB_BIND_IP>`. Check with `ip -br -4 addr` that the address it has
+    today is on `eth0`: the SSD's Pi OS has no Wi-Fi, so the hub is wired.
   - the inverter's wired port, if it hasn't one already (FINDINGS 43). Its
     address is `<inverter>`.
   - the production ESP32: its MAC from its bench run
     (`docs/on-device-checks.md`, the production board's section).
   - the Mac: `PG_HBA_ANALYST_ADDRESS`, the only outside address Postgres
     accepts, as `analyst` over TLS. Grafana and `counter-check` connect from
-    it.
+    it. On Wi-Fi, macOS uses a private address per network, not the
+    hardware MAC (`ifconfig en0` shows the one in use): its **Private Wi-Fi
+    address** (System Settings → Wi-Fi → the network → Details…) must be
+    **Fixed**, not Rotating, or the reservation stops matching.
 - **A6. The database passwords**, in 1Password, one item per role:
 
   ```sh
@@ -199,7 +208,8 @@ inverter, and the production ESP32 stays off every network.
 
 If you'd rather find problems without the gap's clock running, you can do a
 rehearsal window first: C1 to C8 without the ESP32, then shut the Pi down,
-unplug the SSD and put the SD card back, which brings the old logger back.
+unplug the SSD and put the old USB stick back, which brings the old logger
+back.
 That's two shorter gaps instead of one, and the real cutover then skips C5
 to C7.
 
@@ -250,8 +260,11 @@ is step A12. It needs the hub's CA (A8) and the production image (A11).
 The gap starts at C1. Allow about half an hour to C9: most of it is C5's
 Docker install and C6's image load.
 
-- **C1. Stop the old logger**, just after its hourly rotation (about :51
-  local time), so the least data is in an open file. On the old Pi:
+- **C1. Stop the old logger**, just after its hourly rotation, so the least
+  data is in an open file. Go by the newest file, not the clock: `ls -t
+  <old logger>/data | head -2` shows this hour's `.bin` beside the last
+  hour's `.bin.gz`. On 2027-01-01 it rotated at about :55 local time,
+  a second or two later each hour. On the old Pi:
 
   ```sh
   systemctl list-units --all 'sigen*'      # expect the five below (the old config.json can rename them)
@@ -294,17 +307,20 @@ Docker install and C6's image load.
 
   - The last `.bin.gz` it read is C2's: that's the check that it reached S3.
   - It should say `latest record`, not `DEVICE NOT ANSWERING`, and list all
-    six counters.
+    six counters. It also warns `no record of ANY kind for …s`, since the
+    logger has stopped: that's expected here.
   - Its time is UTC (that's `TZ=UTC`), and it's **the cutover time**: the
     last record in the archive. Write it down. For the history import later,
     `--before` is one second after it (the time is cut to the second).
-- **C4. Boot the SSD.** Pull the Pi's power. Take the SD card out and label
-  it (it's the rollback, and with it out the old logger can never start
-  beside the ESP32). Plug the SSD into a blue USB 3 port, and power on.
+- **C4. Boot the SSD.** Pull the Pi's power. Take the old USB stick out
+  first, and label it (it's the rollback, and with it out the old logger
+  can never start beside the ESP32). Never power the Pi with both plugged
+  in: it boots whichever USB disk it finds first. Plug the SSD into a blue
+  USB 3 port, and power on.
   The first `ssh <pi>` warns that the host key has changed: it's a new OS at
   the old Pi's address. Drop the old entry (`ssh-keygen -R <HUB_BIND_IP>`,
   and the Pi's name if you use one) and accept the new key. After a
-  rollback the SD card's key, and the warning, come back. Then, over `ssh
+  rollback the old stick's key, and the warning, come back. Then, over `ssh
   <pi>`:
 
   ```sh
@@ -728,7 +744,7 @@ in, and fill the placeholders from `cloud.json` (`domain`, `certificate_arn`,
   aws iam delete-access-key --user-name <bucket>-logger --access-key-id <id> --profile solar
   ```
 
-- **D10. The SD card** still holds `live-cert/` and the `sigen-logger-pi`
+- **D10. The old USB stick** still holds `live-cert/` and the `sigen-logger-pi`
   profile, which are now dead, and the old logger's local archive. Keep it
   as a cold copy, or wipe it once a rollback is no longer wanted.
 - **D11. The viewer page stays as it is.** Decided 2026-12-29: no change to
@@ -817,15 +833,15 @@ be fixed in the time you're willing to lose data for.
    Modbus client once the old logger starts.
 2. Shut the Pi down (`sudo shutdown -h now`, or pull the power if it's
    unreachable), and unplug the SSD.
-3. Put the SD card back, and power on. The bootloader finds no USB disk,
-   boots the SD card, and the old logger's units start, because C1 didn't
-   disable them. Check with its `bin/status.sh` and `python3 sync.py
+3. Put the old USB stick back, and power on. The bootloader finds no SD
+   card, boots the stick, and the old logger's units start, because C1
+   didn't disable them. Check with its `bin/status.sh` and `python3 sync.py
    --status`.
    - **Before Part D** (the plan): everything works as before. The archive
      has a gap from C1 to now, and nothing else is lost.
    - **After Part D**: the logger records, but its uploads fail (D9 deleted
      the key) and the live stream can't connect (D8, and `SigenLive` is
-     gone). Its data stays on the SD card. Stop and disable the uploader and
+     gone). Its data stays on the stick. Stop and disable the uploader and
      the live stream to quiet the errors (`sudo systemctl disable --now
      sigen-sync.timer sigen-live.service`). To upload again, make a
      new key with `aws iam create-access-key --user-name <bucket>-logger`

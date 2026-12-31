@@ -350,8 +350,9 @@ checked against part A.
    plugged in (that's C9), and the bundle,
    images and production image in `../data/cutover/`.
 2. Time for the gap: about half an hour from C1 to C9, then an hour or so
-   of checks. Start just before the old logger's hourly rotation (about :50
-   local time).
+   of checks. Start just before the old logger's hourly rotation (about :55
+   local time on 2027-01-01, a little later each hour: `docs/cutover.md`,
+   C1).
 3. The main Mac where it can reach the Pi: it has 1Password, the CA folder
    and the `admin` certificate. The bench network and the tunnel aren't
    needed: from C9 the board is on the home LAN, with the Pi and the
