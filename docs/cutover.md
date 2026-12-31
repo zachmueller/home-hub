@@ -1,8 +1,9 @@
 # Cutover runbook
 
 Moving the Sigenergy logging from the old logger on the Pi to the ESP32, and
-the Pi itself to the hub. Every step is run by hand, by Zach. Nothing here
-has been run yet: fix this file wherever it turns out wrong.
+the Pi itself to the hub. Every step is run by hand, by Zach. Part A ran on
+2027-01-01 (stage 4 of `docs/hardware-stages.md`), and nothing after it has
+run yet: fix this file wherever it turns out wrong.
 
 There's one data gap, from stopping the old logger (step C1) until the ESP32
 publishes to the hub (C9), because the hub is the same Pi. Everything that
@@ -54,6 +55,12 @@ here, and 1Password and the CA key never leave this Mac:
   ```
 
   A `--settings-only` record (C11) is made the same way, with no CA.
+- **Starting the app after a write.** On the production board,
+  `espflash … --after hard-reset` and a console that resets the board
+  both came up in the ROM's download mode (`boot:0x23` in the log), and
+  `--after watchdog-reset` started the app. That one drops the board off USB
+  for a moment, so wait for the port to come back before opening the
+  console. The RESET button always works.
 - **A desktop Mac can't go to the board**, so the board goes to it: its
   Ethernet comes out first, which also powers it off (PoE), and USB-C
   powers it at the USB Mac.
@@ -172,8 +179,11 @@ inverter, and the production ESP32 stays off every network.
   on the USB Mac if there is one ([USB on another Mac](#usb-on-another-mac)):
   `docs/on-device-checks.md`, [the production board's
   section](on-device-checks.md#the-production-board-before-the-cutover). Its
-  first boot burns its eFuse, which is irreversible. From then on it stays
-  off every network until C9.
+  first boot burns its eFuse, which is irreversible: in practice that's its
+  bench run, before this. Take the bench network down before this step
+  (Internet Sharing off, the cable out of the Mac), and erase both app slots
+  as well as `nvs` and `otadata`. From then on it stays off every network
+  until C9.
 - **A13. The images**, on the Mac (Apple silicon builds arm64 natively).
   The tags are `deploy/compose.yaml`'s:
 

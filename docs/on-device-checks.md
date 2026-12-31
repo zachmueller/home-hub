@@ -3,7 +3,8 @@
 WP7 built the firmware without a board, and the security work
 (`docs/security.md`, decisions 57–65) added TLS, encrypted NVS, provisioning
 and signed images, also without one. The spare board passed every check
-here on 2026-12-31; what's left is the production board's.
+here on 2026-12-31, and the production board its own on 2027-01-01. What's
+left is Ethernet over PoE, which is checked at the cutover (C9).
 This is the only detailed list of them: `docs/cutover.md`'s bench section
 gives the order to run them in, and links here. Each item says what to check
 and what the firmware relies on.
@@ -514,11 +515,16 @@ first boot burns its eFuse too.
   not in the repo.
   Done 2027-01-01: the chip's base MAC + 3, as on the spare, and the same
   in the boot log and the lease.
-- [ ] **The production flash.** From here until the cutover, its Ethernet
-  stays unplugged: it's provisioned with the inverter's address. The
+- [x] **The production flash.** From here until the cutover, its Ethernet
+  stays unplugged: it's provisioned with the inverter's address, so take the
+  bench network down first (Internet Sharing off, and the cable out of the
+  Mac too), so a cable put in by mistake can't reach the home LAN. The
   README's first-flash commands, with the production image (`docs/cutover.md`,
   step A11), signed with the vault's key. Erasing `nvs` and `otadata` also
-  clears the bench run's certificate and settings. From then on the board
+  clears the bench run's certificate and settings. Erase both app slots too
+  (`espflash erase-region 0x20000 0x600000` and `0x620000 0x600000`), so
+  neither the bench image nor anything the board shipped with is left
+  behind (decision 72's leftover signature block). From then on the board
   takes updates signed with the vault's key only, and changing that key
   means a USB flash like this one (decision 72). Then provision it from the
   hub's CA:
@@ -536,3 +542,17 @@ first boot burns its eFuse too.
   present"); the provisioning log names `tls_cert, tls_key, modbus_host`;
   and there's no link. Power it off, and keep it unplugged from
   any network until step C9 of the cutover.
+  Done 2027-01-01 on the second Mac, with the four erases, the record and
+  the image written last with `--after watchdog-reset`, which started the
+  app (where `hard-reset` had left this board in download mode). That reset
+  drops the board off USB for a moment, so the console has to wait for the
+  port to come back, and the first boot's provisioning line was missed.
+  Checked instead: the mailbox read back all `0xFF` (applied and erased), and
+  a second boot showed the production build, `NVS partition "nvs" is
+  encrypted`, `running from ota_0: ok`, `using the Modbus host saved in
+  NVS`, no "no client certificate" error, and no link. Before it,
+  `espefuse summary` showed only key block 5's changes (`HMAC_UP`, read- and
+  write-protected), the same `WR_DIS` and `RD_DIS` bits as the spare's. The
+  image's one signature block is the vault's key, not either bench key
+  (`espsecure.py signature_info_v2`, against `digest_rsa_public_key` of
+  each).

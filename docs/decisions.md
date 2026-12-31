@@ -1689,3 +1689,25 @@ Two results contradicted the design, and Zach chose what to do about both.
   slot erased first, it stopped before NVS was opened, as decision 65
   says. The README's rule stands (flash the signed `.bin`, never the ELF),
   and erasing `ota_0` is now part of the check.
+
+## 73. The production board's flash (stage 4, 2027-01-01)
+
+`docs/on-device-checks.md`, "The production board, before the cutover", and
+`docs/cutover.md`, A12.
+
+- **The bench network comes down before the production flash**, not at the
+  end of part A. The production record holds the inverter's address, and the
+  bench Mac's Internet Sharing NATs the bench port to the home LAN, so from
+  A12 a cable put into the board by mistake would let it poll the real
+  inverter beside the old logger. With Internet Sharing off and the cable
+  out of the Mac, it can't.
+- **Both app slots are erased as well as `nvs` and `otadata`.** Writing the
+  image erases only the sectors it needs, and decision 72 found that bytes
+  left after a shorter image (a signature block) can change what the board
+  does. Erasing `ota_0` and `ota_1` leaves neither the bench image, signed
+  with a bench key, nor anything the board shipped with. Zach left the
+  choice to the agent, which took it: it costs a few seconds.
+- **`--after watchdog-reset`** starts the app on the production board, where
+  `--after hard-reset` and a console's reset came up in the ROM's download
+  mode. The spare didn't do that. Why isn't known; the RESET button works
+  either way.
