@@ -75,10 +75,12 @@ No agent needed. Check:
   cables, two Ethernet patch cables (one for the bench, one for the PoE
   port), and a USB-C Ethernet adapter for the Mac if its own port is on the
   home LAN.
-- [ ] **The W5500 pinout** on both boards, against the documentation or
+- [x] **The W5500 pinout** on both boards, against the documentation or
   silkscreen that came with them: the open task at the top of
   `docs/on-device-checks.md`. Write down any difference. Stage 2 changes
   the firmware before its first flash if there is one.
+  Done 2026-12-31: no documentation came, and the bench confirmed the pins
+  (`docs/on-device-checks.md`).
 - [x] **The adapter's chip**: plug the SSD's adapter into the Mac and run
   `system_profiler SPUSBHostDataType` (`SPUSBDataType` before macOS 26).
   Note its vendor and product IDs (`docs/cutover.md`, step A2). ASMedia is
@@ -86,11 +88,13 @@ No agent needed. Check:
   Done 2026-12-31: ASMedia (an ASM1153), so A4 needs no quirk. On the Mac
   it linked at 480Mb/s, which is the Mac's port or cable: C4's `lsusb -t`
   checks it runs at USB 3 speed on the Pi.
-- [ ] **The enclosure**: printed, with ventilation, for the production board.
-- [ ] **The Mac's tools**: `brew install socat mosquitto` on the Mac that
+- [x] **The enclosure**: printed, with ventilation, for the production board.
+  Done 2026-12-31.
+- [x] **The Mac's tools**: `brew install socat mosquitto` on the Mac that
   runs the cutover, and Raspberry Pi Imager (`brew install --cask
   raspberry-pi-imager`) on the Mac that images the SSD. The ESP toolchain is
   already installed (`docs/toolchain.md`).
+  Done 2026-12-31.
 
 ## Stage 2: bench checks on the spare board, part 1
 
