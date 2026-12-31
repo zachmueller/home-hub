@@ -37,15 +37,29 @@ The board must never share a network with the real inverter before the
 cutover. A board that loses `fake-modbus` for 120s sweeps its own /24 for port
 502 (rediscovery), and on the home LAN that finds the inverter and reads its
 identity block while the old logger is polling it. So the board is cabled
-straight to the Mac, and the Mac gives it a network of its own. Nothing below
-has been tried with a board yet: adjust it on the day, and fix this section.
+straight to the Mac, and the Mac gives it a network of its own. First tried
+with the spare board on 2026-12-31; the fixes from that day are in the steps.
 
 You need the board on USB-C (power, console and flashing), and an Ethernet
 cable from the board to an Ethernet port on the Mac that isn't on the home LAN
 (a USB-C Ethernet adapter if the built-in port is). Run everything from the
 repo's root.
 
-1. **Internet Sharing.** System Settings → General → Sharing → Internet
+Use a Mac without endpoint security software. On one that has it (a managed
+work laptop, say), rediscovery's sweep looks like a port scan: on 2026-12-31
+the laptop's agents silently dropped every new TCP connection from the board
+after its first sweep, for at least 20 minutes, while pings and open
+connections still worked. The board can be on a second Mac, with the dev
+stack still on the first: see step 4.
+
+1. **Internet Sharing.** First turn off IP on the board's port: System
+   Settings → Network → that port → Details… → TCP/IP: **Configure IPv4: Off**
+   and **Configure IPv6: Off**. Otherwise macOS runs its own DHCP client on
+   the port, gives it a `169.254.x.x` address each time the board's link comes
+   up, and from then on hands the board's DHCP broadcasts to the port, not to
+   the bridge: the bench DHCP server never answers them (found 2026-12-31;
+   turning Internet Sharing off and on clears it until the next link change).
+   Then System Settings → General → Sharing → Internet
    Sharing → ⓘ: share the connection from Wi-Fi to the Ethernet port the board
    is on, then turn it on. macOS then gives that port a private /24 with a
    DHCP server, and NATs it out through Wi-Fi, so SNTP works. The Mac's
@@ -84,10 +98,25 @@ repo's root.
    ```
 
    (18883 is `.env`'s `MQTT_PORT`.)
+
+   If the board is on a second Mac, keep the dev stack here and tunnel the
+   broker to the second Mac's loopback, then relay from its bench address to
+   that (so nothing listens beyond loopback and the bench address):
+
+   ```sh
+   ssh -N -R 127.0.0.1:18883:127.0.0.1:18883 <the other Mac>   # here
+   socat TCP-LISTEN:18883,bind="$BENCH_IP",reuseaddr,fork TCP:127.0.0.1:18883   # there
+   ```
+
+   `fake-modbus`, the image server, flashing and the console then run on the
+   second Mac. Make provisioning records here (`scripts/provision` with
+   `--out`, so the CA key stays here), copy each one over, write it with
+   `espflash write-bin`, and delete it: it holds the device's key.
 5. **`fake-modbus` on the bench address**, at port 502, which is the only
    port the firmware dials. macOS lets only root bind a port below 1024 to
    a particular address (checked: `Permission denied` on 127.0.0.1:502), so
-   it runs under `sudo`. Its control port stays on loopback. It replays the
+   it runs under `sudo`. Its control port stays on loopback, one port up
+   (`127.0.0.1:503`, not the 15021 it has with its default port). It replays the
    day the end-to-end bench test uses (`make archive-sync DAYS=20261018`):
 
    ```sh
@@ -105,8 +134,11 @@ repo's root.
 
    It lists directories, which is harmless here: images hold nothing secret.
    The refusal checks that need a server that misbehaves on purpose (a
-   truncated download, no `Content-Length`, a redirect) need a small server
-   of their own, written on the day.
+   truncated download, no `Content-Length`, a redirect, an image bigger
+   than the slot) need a small server of their own. On 2026-12-31 it was a
+   Python `ThreadingHTTPServer` in place of this one, serving the folder as
+   usual plus `truncated/`, `nolength/`, `redirect/` and `big/` paths. It
+   isn't in the repo.
 7. **The bench build.** Its config, outside the repo, in
    `../data/bench/firmware.env`:
 
@@ -138,10 +170,11 @@ repo's root.
 8. **Check what's listening**, before plugging the board in:
 
    ```sh
-   lsof -nP -iTCP -sTCP:LISTEN | grep -E ':(502|8080|18883|15021) '
+   netstat -anp tcp | grep LISTEN | grep -E '\.(502|503|8080|18883) '
    ```
 
-   Every line must be `127.0.0.1` or `$BENCH_IP`, never `*`. Who can reach
+   (`lsof` without `sudo` doesn't show root's sockets, so it misses
+   `fake-modbus`.) Every line must be `127.0.0.1` or `$BENCH_IP`, never `*`. Who can reach
    what: only hosts on the board's cable. The broker wants a client
    certificate from the dev CA, `fake-modbus` has no login but serves fake
    data, and the image server serves images, which hold nothing secret.
@@ -154,7 +187,7 @@ dev-certs` and `make dev-up`.
 
 ## Flash and layout
 
-- [ ] **Before the first flash, know that it burns an eFuse.** The first boot
+- [x] **Before the first flash, know that it burns an eFuse.** The first boot
   writes a random HMAC key into eFuse key block 5 and read-protects it
   (decision 58). It's irreversible, and harmless to everything else, but do
   it on the spare dev board first. Check with `espefuse.py summary` (from
@@ -162,81 +195,138 @@ dev-certs` and `make dev-up`.
   is empty and `KEY_PURPOSE_5` is `USER`; after, `KEY_PURPOSE_5` is
   `HMAC_UP` and the block is read-protected. No other eFuse changes: no
   `SPI_BOOT_CRYPT_CNT`, no `SECURE_BOOT_EN`, no download-mode or JTAG bits.
-- [ ] **First USB flash** follows the README: erase `nvs` and `otadata`, then
+  Done 2026-12-31 on the spare: exactly that, and nothing else changed
+  (`WR_DIS` and `RD_DIS` gained only key block 5's bits).
+- [x] **First USB flash** follows the README: erase `nvs` and `otadata`, then
   write this crate's bootloader and `partitions.bin`, not `espflash`'s
-  built-in ones, and the **signed** image at `ota_0`. Check the boot log's partition table: `nvs`
+  built-in ones, and the **signed** image at `ota_0`. A board fresh from
+  Waveshare runs a demo that stops `espflash` resetting it into the
+  bootloader ("Failed to connect"): hold BOOT, press and release RESET,
+  release BOOT, then pass `--before no-reset --after no-reset` to each
+  `espflash` command so it stays there (and `ESPFLASH` to `make
+  firmware-provision`, through a wrapper that adds them). Once this firmware
+  runs, `--before usb-reset` works without the buttons. Check the boot log's partition table: `nvs`
   at 0x9000, `otadata` at 0x1E000, `ota_0` at 0x20000 and `ota_1` at 0x620000
   (6MB each), `coredump` at 0xC20000 and `spare` at 0xC60000, ending at 16MB.
-- [ ] The boot log says it's running from `ota_0`, and `ota_state` is `ok`.
-- [ ] The bootloader has rollback on: its log mentions the app rollback
+  Done 2026-12-31 on the spare: the table was exactly that.
+- [x] The boot log says it's running from `ota_0`, and `ota_state` is `ok`.
+  Done 2026-12-31 on the spare.
+- [x] The bootloader has rollback on: its log mentions the app rollback
   support, or `espflash` reads `otadata` as expected after the OTA checks
   below.
-- [ ] Flash size is detected as 16MB, and the app's size leaves room in its
+  Done 2026-12-31 on the spare: no log line with an empty `otadata`, but
+  after the good update `otadata`'s second sector read `ota_seq` 2
+  (`ota_1`), state 2 (valid), and both rollbacks below worked.
+- [x] Flash size is detected as 16MB, and the app's size leaves room in its
   6MB slot.
-- [ ] **An unsigned image stops at start-up**, as ESP-IDF's check means it
+  Done 2026-12-31 on the spare: the bench image is 1.1MB.
+- [x] **An unsigned image stops at start-up**, as ESP-IDF's check means it
   to (decision 65): flash the ELF with `espflash flash` once, see the abort
   ("This app is not signed…") before NVS is opened, and see that `espefuse`
   shows nothing new burned. Then flash the signed `.bin`, which boots.
+  Done 2026-12-31 on the spare, once `ota_0` was erased first (`espflash
+  erase-region 0x20000 0x600000`, and `otadata`): it aborts straight after
+  flash init, before NVS, and resets in a loop. The log says only `abort()
+  was called`, not "This app is not signed". Erase the slot first: `espflash
+  flash` erases only the sectors the image needs, and a signature block left
+  from the slot's earlier image, in the next 4KB, made the unsigned image
+  pass for signed. It started, and accepted updates signed with the old
+  image's key. `espefuse` then showed nothing new burned.
 
 ## Encrypted NVS and provisioning
 
-- [ ] **NVS opens encrypted**: the first boot logs the HMAC key being
+- [x] **NVS opens encrypted**: the first boot logs the HMAC key being
   generated, the next ones "HMAC Key already present", and NVS works
   (the serial is saved and read back).
-- [ ] **A raw read shows ciphertext**: after provisioning, `espflash
+  Done 2026-12-31 on the spare, but ESP-IDF 5.5 logs only `NVS partition
+  "nvs" is encrypted` at info level, not "HMAC Key already present" (the
+  first boot's lines weren't captured). The serial was saved once and read
+  back on every boot after.
+- [x] **A raw read shows ciphertext**: after provisioning, `espflash
   read-flash 0x9000 0x15000 nvs.bin`, and neither the certificate's PEM
   header nor the Modbus host appears in it (`strings`). Delete `nvs.bin`.
-- [ ] **Provisioning**: `make firmware-provision CA=<dev CA folder>
+  Done 2026-12-31 on the spare: about 1.2KB written, with no PEM header, no
+  address and not even the key names in clear.
+- [x] **Provisioning**: `make firmware-provision CA=<dev CA folder>
   PROVISION_ARGS="--modbus-host <fake-modbus address>"`, then reset. The log
   names the keys set (`tls_cert, tls_key, modbus_host`), never values; the
   board logs in to the dev broker as `sigen_inverter` (the broker's log
   says `u'sigen_inverter'`); `espflash read-flash` at `spare`'s offset shows
   `0xFF` (the mailbox was erased); and a reset after that doesn't apply it
   again.
-- [ ] **A damaged record is refused and erased**: write a record with a
+  Done 2026-12-31 on the spare.
+- [x] **A damaged record is refused and erased**: write a record with a
   byte changed (`device-provision write`, then edit it), reset, and see the
   error in the log, the mailbox erased, and NVS unchanged.
-- [ ] **An unprovisioned board** (NVS erased, mailbox empty) logs that it has
+  Done 2026-12-31 on the spare: "the provisioning record's checksum doesn't
+  match: erasing it", and the settings were unchanged.
+- [x] **An unprovisioned board** (NVS erased, mailbox empty) logs that it has
   no certificate, polls and buffers, and the broker refuses it every 5s.
   Provisioning it and resetting brings it online, with the buffer replayed.
-- [ ] **Replacing the certificate**: provision again, reset, and the board
+  Done 2026-12-31 on the spare, except two details: the broker refused it
+  about every 8s (the 5s wait plus the failed handshake), and the buffer
+  can't be replayed after provisioning, because the reset that applies the
+  record clears the PSRAM ring buffer.
+- [x] **Replacing the certificate**: provision again, reset, and the board
   logs in with the new certificate. Revoke the old one with `make-certs
   revoke`, restart the broker, and a board still holding the old one is
   refused.
+  Done 2026-12-31 on the spare. The first certificate's key went with the
+  NVS erase, so the board's current certificate was revoked instead: the
+  broker refused it ("certificate verify failed") until a new one was
+  provisioned.
 
 ## TLS
 
-- [ ] **The broker is verified by its IP address**: the board connects to
+- [x] **The broker is verified by its IP address**: the board connects to
   the dev broker by the Mac's LAN IP, with a server certificate whose SAN
   has that IP. With a server certificate that doesn't name it, or one from
   another CA, the connection fails during the handshake.
-- [ ] **Certificate dates aren't checked**, on purpose (decision 57): with a
+  Done 2026-12-31 on the spare: both bad certificates failed with mbedTLS
+  `-0x2700`.
+- [x] **Certificate dates aren't checked**, on purpose (decision 57): with a
   server certificate already expired (make one with `openssl ca -enddate`
   in the past), the board still connects.
+  Done 2026-12-31 on the spare. (The router does check them, and refused the
+  expired one.)
 - [ ] **Memory**: `free_heap_bytes` after the first TLS connection, against
   the same figure from the WP7 build without TLS. The largest free internal
   block (`heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)` in a debug
   build) stays comfortably above what a handshake needs (tens of KB).
-- [ ] **Handshake time**: from `MQTT_EVENT_BEFORE_CONNECT` to `Connected`,
+  2026-12-31, the first half: `free_heap_bytes` 2.38MB disconnected and
+  2.35MB connected, so a TLS session costs about 29KB (no WP7 figure exists:
+  it never ran on a board). The largest free block is still to measure.
+- [x] **Handshake time**: from `MQTT_EVENT_BEFORE_CONNECT` to `Connected`,
   with debug logging. A few hundred milliseconds is expected.
+  Done 2026-12-31 on the spare, from the packet capture instead: about 0.7s
+  from ClientHello to the board's Finished, and 1.0s from the TCP SYN to the
+  MQTT CONNECT, most of it the board's own crypto. More than expected, and
+  harmless.
 
 ## Board
 
-- [ ] **PSRAM**: 8MB octal is found at boot, and the 6MB ring buffer
+- [x] **PSRAM**: 8MB octal is found at boot, and the 6MB ring buffer
   allocation succeeds ("no room in PSRAM" would stop start-up). Note the
   `free_heap_bytes` reading after start-up.
-- [ ] **W5500 pins** (`src/net.rs`, from Waveshare's wiki and schematic): the
+  Done 2026-12-31 on the spare: `free_heap_bytes` about 2.35MB.
+- [x] **W5500 pins** (`src/net.rs`, from Waveshare's wiki and schematic): the
   driver starts, the link comes up on a switch port, and DHCP gives an
   address.
-- [ ] The Ethernet MAC is the chip's own (derived from eFuse), and stays the
+  Done 2026-12-31 on the spare, on the Mac's port: SPI, the link (100Mb full
+  duplex), receive (so INT works) and DHCP.
+- [x] The Ethernet MAC is the chip's own (derived from eFuse), and stays the
   same across reboots, so the DHCP reservation holds. On the bench network,
   `/var/db/dhcpd_leases` on the Mac shows it against the address it got.
+  Done 2026-12-31 on the spare: the chip's base MAC + 3, with the same lease
+  on every boot.
 - [ ] Ethernet over PoE on the production board (SKU 28771), and that the
   switch port gives 802.3af. On the bench only with a PoE injector between
   the board and the Mac. Otherwise it's checked at the cutover, when the
   board goes on its switch port (`docs/cutover.md`, step C9).
-- [ ] `reset_reason` reads `power_on` after a power cycle and `software`
+- [x] `reset_reason` reads `power_on` after a power cycle and `software`
   after a reboot.
+  Done 2026-12-31 on the spare. Also seen: `usb_peripheral` after a reset
+  over USB, `panic` and `task_watchdog`.
 
 ## Against `fake-modbus` and the dev broker
 
@@ -244,53 +334,85 @@ Use the bench build, on the [bench network](#bench-network): its
 `SIGEN_MQTT_HOST`, `SIGEN_MODBUS_HOST` and `FIRMWARE_BASE_URL` are all the
 Mac's bench address.
 
-- [ ] **The SNTP gate**: with SNTP blocked, it connects to MQTT and says
+- [x] **The SNTP gate**: with SNTP blocked, it connects to MQTT and says
   `online`, but polls nothing and publishes no telemetry. It starts once
   SNTP is allowed.
-- [ ] **Payloads** match `sigen-sim`'s for the same `fake-modbus` replay: the
+  Done 2026-12-31 on the spare, with a bench variant whose
+  `SIGEN_SNTP_SERVER` is the bench address, and a small SNTP server started
+  there under `sudo` to allow it: about 40s later it polled and published.
+- [x] **Payloads** match `sigen-sim`'s for the same `fake-modbus` replay: the
   router stores them with no rejected messages, and the fields, tiers and
   timing are the same.
-- [ ] **Availability and the Last Will**: `online` (retained) after connect;
+  Done 2026-12-31 on the spare: the same fields in each tier (13 every
+  second, 9 every 10s, 39 every minute), 1.01s apart, and the five settings
+  at start-up and at each reconnect, in both.
+- [x] **Availability and the Last Will**: `online` (retained) after connect;
   `offline` from the Last Will when the Ethernet cable is pulled (after about
   22s, 1.5 × the 15s keep-alive); `offline` straight away before a planned
   reboot.
-- [ ] **A publish fails while disconnected**: stop Mosquitto, and telemetry
+  Done 2026-12-31 on the spare: the Last Will came 22.4s after the cable was
+  pulled. After a planned reboot a second `offline` (the old session's Last
+  Will) arrives just before the new `online`.
+- [x] **A publish fails while disconnected**: stop Mosquitto, and telemetry
   goes into the ring buffer (`buffer_samples` grows), not into `esp-mqtt`'s
   outbox.
-- [ ] **Buffer and replay across a broker restart**, with real PSRAM: stop
+  Done 2026-12-31 on the spare: `buffer_samples` grew by 60 a minute, and
+  free heap stayed flat.
+- [x] **Buffer and replay across a broker restart**, with real PSRAM: stop
   Mosquitto for 10 minutes or more, start it again, and check the backlog
   replays at about 20 messages a second while live data keeps flowing, with
   no gap in the database and no rejected messages.
+  Done 2026-12-31 on the spare: 11 minutes, about 600 samples replayed in
+  about 30s, 60 readings in every minute, nothing dropped or rejected.
 - [ ] **Retained commands are dropped**: publish a retained OTA command to
   `cmd/sigen_inverter/ota` as `admin`, and check the device logs it as
   refused and does nothing.
-- [ ] **Degraded mode**: stall `fake-modbus`, and check the probes every 30s
+  2026-12-31: on a reconnect, it's refused ("the command was retained"). But
+  published while the board is connected, it's acted on: MQTT 3.1.1 drops the
+  retain flag on live delivery, so the board can't tell. Here it tried to
+  download a missing image and got a 404. Still open: decide whether that
+  matters (MQTT 5's retain-as-published would let the board tell).
+- [x] **Degraded mode**: stall `fake-modbus`, and check the probes every 30s
   with a 2s timeout, and that `modbus_dead_ticks` counts.
-- [ ] **The hourly recycle** shows in `modbus_recycles`, not
+  Done 2026-12-31 on the spare: probes at exactly 30s intervals, each closed
+  at 2s.
+- [x] **The hourly recycle** shows in `modbus_recycles`, not
   `modbus_reconnects`.
-- [ ] **NVS**: the serial is saved after the first identity read and survives
+  Done 2026-12-31 on the spare: one `modbus_recycles`, no `modbus_reconnects`.
+- [x] **NVS**: the serial is saved after the first identity read and survives
   a reboot; `modbus_host` and `sample_period` provisioned through the
   mailbox (README) take effect on the boot that applies them, and a
   `--settings-only` record (`--sample-period 2`, say) leaves the serial and
   the certificate alone: the board still logs in afterwards.
+  Done 2026-12-31 on the spare.
 
 ## Watchdog
 
-- [ ] **A stuck loop resets the board**: a debug build that stops feeding
+- [x] **A stuck loop resets the board**: a debug build that stops feeding
   the watchdog resets after 300s, with `reset_reason` `task_watchdog` and a
   core dump in the `coredump` partition.
-- [ ] **A slow Modbus read doesn't**: with `fake-modbus` delaying every
+  Done 2026-12-31 on the spare, with the OTA check's hanging image instead
+  of a debug build: the core dump's panic details say "Task watchdog got
+  triggered … main (CPU 0)".
+- [x] **A slow Modbus read doesn't**: with `fake-modbus` delaying every
   response by just under 2s, the board keeps running.
-- [ ] **Rediscovery's sweep doesn't** either. Check it on the bench network,
+  Done 2026-12-31 on the spare: at 1.9s a reply, a pass took about 5.7s,
+  with no reconnects.
+- [x] **Rediscovery's sweep doesn't** either. Check it on the bench network,
   whose /24 holds only the Mac, so the sweep can only find `fake-modbus`:
-  stall it (`echo stall | nc 127.0.0.1 15021`) for over 120s. Never on the
+  stall it (`echo stall | nc 127.0.0.1 503`) for over 120s. Never on the
   home LAN before the cutover. It
   takes up to about 13s for the sweep, plus up to 26s for each host that
   answers on port 502 (`src/scanner.rs`), against the 300s watchdog.
-- [ ] **A TLS reconnect doesn't**: stop the dev broker for a minute, then
+  Done 2026-12-31 on the spare: the sweep took 13.1s (402 ARP requests). On
+  a work laptop with endpoint security it got the board blocked: see [Bench
+  network](#bench-network).
+- [x] **A TLS reconnect doesn't**: stop the dev broker for a minute, then
   start it, with telemetry flowing. The board reconnects (each attempt a TLS
   handshake, in `esp-mqtt`'s task), and the main loop's pass times
   (debug log) stay short: no publish waits for a handshake (decision 64).
+  Done 2026-12-31 on the spare, across the 11-minute outage (about 70 failed
+  reconnects) with `uptime_s` steady; the pass times weren't measured.
 
 ## OTA and rollback
 
@@ -302,11 +424,13 @@ Images are signed (`make firmware-image`). Use a throwaway signing key on the
 bench (`scripts/sign-image --new-key`), and flash the first image signed with
 it.
 
-- [ ] **A good update**: version N+1, signed with the same key, downloads while telemetry keeps flowing,
+- [x] **A good update**: version N+1, signed with the same key, downloads while telemetry keeps flowing,
   installs, says `offline`, reboots into `ota_1`, reports `ota_state`
   `pending_verify`, and after 5 healthy minutes is marked valid and reports
   `ok`. A reboot after that stays on `ota_1`.
-- [ ] **Refusals**, each leaving the running image alone: a wrong SHA-256; a
+  Done 2026-12-31 on the spare: 12s from the command to `pending_verify`,
+  `ok` 5 minutes later, and it stayed on `ota_1` after a reboot.
+- [x] **Refusals**, each leaving the running image alone: a wrong SHA-256; a
   truncated download (server stops early); no `Content-Length`; a 404; an
   image whose header says another version; another project's image; a URL
   outside `sigen-esp32/`; a redirect; an image bigger than the slot; a second command
@@ -314,20 +438,38 @@ it.
   verify. And, for signing: an unsigned image, and one signed with a
   different key (each with a correct SHA-256), both refused at
   `esp_ota_end()` with the signature error.
+  Done 2026-12-31 on the spare, every one, with a server that misbehaves on
+  purpose (step 6 of the bench section). A truncated download says only
+  `ESP_FAIL`.
 - [ ] **A key change**: an image signed with both the old and a new key
   installs; after it, an image signed with only the new key installs, and
   one signed with only the old key doesn't.
-- [ ] **A bad image rolls back on a reset**: an image that panics at start-up
+  Fails, 2026-12-31. A running image signed with both keys trusts only its
+  first key: an image signed with the new key alone was refused, and one
+  with the old key alone installed. With
+  `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT`, ESP-IDF 5.5 checks only a
+  new image's first signature block against the running image's first key
+  (`secure_boot_signatures_app.c`: `secure_boot_num_blocks = 1`). So the key
+  can't be changed over the air, and decision 65's "Changing the key" is
+  wrong. Still open: what to do instead.
+- [x] **A bad image rolls back on a reset**: an image that panics at start-up
   boots once, resets, and the bootloader goes back to the previous slot, which
   then reports `ota_state` `rolled_back`.
-- [ ] **A bad image rolls back on the watchdog**: an image whose main loop
+  Done 2026-12-31 on the spare: `reset_reason` `panic`.
+- [x] **A bad image rolls back on the watchdog**: an image whose main loop
   hangs is reset by the watchdog and rolled back.
-- [ ] **An image that never gets healthy rolls back after 30 minutes**
+  Done 2026-12-31 on the spare: about 5 minutes after it booted.
+- [x] **An image that never gets healthy rolls back after 30 minutes**
   (decision 56): one built with a broker address nothing answers on runs, never connects,
   and after 30 minutes marks itself invalid and reboots into the previous
   image.
-- [ ] **A broker outage straight after an update** shorter than 30 minutes
+  Done 2026-12-31 on the spare: back on the previous image 30 minutes after
+  it booted, with `reset_reason` `software` and `ota_state` `rolled_back`.
+- [x] **A broker outage straight after an update** shorter than 30 minutes
   doesn't roll it back, and the 5 minutes start again when the broker is back.
+  Done 2026-12-31 on the spare: 8 minutes down, 2 minutes into the verify.
+  It stayed `pending_verify` and was marked `ok` 5 minutes after the broker
+  came back.
 
 ## The production board, before the cutover
 
