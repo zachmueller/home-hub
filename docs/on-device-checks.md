@@ -364,14 +364,15 @@ Mac's bench address.
   no gap in the database and no rejected messages.
   Done 2026-12-31 on the spare: 11 minutes, about 600 samples replayed in
   about 30s, 60 readings in every minute, nothing dropped or rejected.
-- [ ] **Retained commands are dropped**: publish a retained OTA command to
-  `cmd/sigen_inverter/ota` as `admin`, and check the device logs it as
-  refused and does nothing.
-  2026-12-31: on a reconnect, it's refused ("the command was retained"). But
-  published while the board is connected, it's acted on: MQTT 3.1.1 drops the
-  retain flag on live delivery, so the board can't tell. Here it tried to
-  download a missing image and got a 404. Still open: decide whether that
-  matters (MQTT 5's retain-as-published would let the board tell).
+- [x] **Retained commands are dropped on a reconnect**: publish a retained OTA
+  command to `cmd/sigen_inverter/ota` as `admin`, reset the board, and check
+  it logs the command as refused ("the command was retained") and does
+  nothing. Clear it afterwards (an empty retained message).
+  Done 2026-12-31 on the spare. Published while the board is connected, the
+  same command is acted on, because MQTT 3.1.1 drops the retain flag on live
+  delivery. That's accepted (decision 72): only the router and `admin` may
+  publish there, the router never retains, and the URL, SHA-256, version and
+  signature checks still apply.
 - [x] **Degraded mode**: stall `fake-modbus`, and check the probes every 30s
   with a 2s timeout, and that `modbus_dead_ticks` counts.
   Done 2026-12-31 on the spare: probes at exactly 30s intervals, each closed
@@ -441,17 +442,13 @@ it.
   Done 2026-12-31 on the spare, every one, with a server that misbehaves on
   purpose (step 6 of the bench section). A truncated download says only
   `ESP_FAIL`.
-- [ ] **A key change**: an image signed with both the old and a new key
-  installs; after it, an image signed with only the new key installs, and
-  one signed with only the old key doesn't.
-  Fails, 2026-12-31. A running image signed with both keys trusts only its
-  first key: an image signed with the new key alone was refused, and one
-  with the old key alone installed. With
-  `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT`, ESP-IDF 5.5 checks only a
-  new image's first signature block against the running image's first key
-  (`secure_boot_signatures_app.c`: `secure_boot_num_blocks = 1`). So the key
-  can't be changed over the air, and decision 65's "Changing the key" is
-  wrong. Still open: what to do instead.
+- [ ] **A key change, over USB** (decision 72): an image signed with a new
+  key, written over USB at `ota_0` with `otadata` erased, boots and keeps
+  its NVS (it logs in with its certificate). After it, an update signed with
+  the new key installs, and one signed with the old key alone is refused.
+  2026-12-31: over the air it can't be done. An image signed with both keys
+  installed, but then trusted only the old one: an image signed with the new
+  key alone was refused, and one with the old key alone installed.
 - [x] **A bad image rolls back on a reset**: an image that panics at start-up
   boots once, resets, and the bootloader goes back to the previous slot, which
   then reports `ota_state` `rolled_back`.

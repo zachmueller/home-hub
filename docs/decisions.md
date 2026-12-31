@@ -1455,10 +1455,9 @@ writes and shows records, and `firmware/sigen-esp32/scripts/provision`
   `esptool.py image_info` finds the image's checksum and hash valid. The
   device's own check, and an update refused because of a bad signature, are
   bench checks.
-- **Changing the key** needs an image signed with both keys (espsecure signs
-  with several), installed while the old key is still trusted. After that,
-  images signed with the new key alone are accepted. Losing the key means
-  the next image has to go over USB.
+- **Changing the key** goes over USB (decision 72). As first written, this
+  said an image signed with both keys would bring in the new one; the bench
+  showed it doesn't.
 
 ## 66. `tools/counter-check` (WP8)
 
@@ -1648,3 +1647,40 @@ Zach's review found four gaps, and answered three questions about them:
   configs. D4 can be undone by deploying the old `cloud.json` again until
   D6 deletes `SigenLive`.
 
+## 72. The spare board's bench run (2026-12-31)
+
+The on-device checks ran on the spare board (`docs/on-device-checks.md`).
+Two results contradicted the design, and Zach chose what to do about both.
+
+- **The signing key changes over USB only.** Decision 65 said an image
+  signed with both keys would bring in the new one. It doesn't: with
+  `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT`, ESP-IDF 5.5 checks only a
+  new image's first signature block against the running image's first key
+  (`secure_boot_signatures_app.c` sets `secure_boot_num_blocks` to 1). On
+  the bench, after an image signed with the old and the new key, one with
+  the new key alone was refused, and one with the old key alone installed.
+  Zach chose to accept that, rather than turn on Secure Boot V2 (eFuses,
+  irreversible) or check keys in the firmware. A key change, or a lost or
+  leaked key, means a USB flash of an image signed with the new key, at
+  `ota_0` with `otadata` erased. NVS and its certificate stay. From then on
+  only the new key works over the air. The board is in the house, and a key
+  change is rare.
+- **A retained command is refused only after a reconnect.** MQTT 3.1.1 drops
+  the retain flag when the broker passes a message to a client that's
+  already subscribed. So a retained command published while the board is
+  connected arrives as a normal one, and is acted on. The guard still does
+  what it's for: a stray retained command isn't replayed on every
+  reconnect. Only the router and `admin` may publish on
+  `cmd/sigen_inverter/#`, and the router never retains. A command that gets
+  through still faces the URL, SHA-256, version and signature checks. Zach
+  chose to accept and document it, rather than take `cmd/` away from
+  `admin`, or move the device to MQTT 5 (whose retain-as-published option
+  would show the flag).
+- **The unsigned-image check needs an erased slot.** ESP-IDF's start-up
+  check (decision 65) reads the running image's keys from the signature
+  block after it, without checking the signature. A block left over from
+  the slot's earlier image, in the 4KB after a shorter unsigned image,
+  passed it: the image started, and trusted the old image's key. With the
+  slot erased first, it stopped before NVS was opened, as decision 65
+  says. The README's rule stands (flash the signed `.bin`, never the ELF),
+  and erasing `ota_0` is now part of the check.

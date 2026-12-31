@@ -202,7 +202,8 @@ network](on-device-checks.md#bench-network), never the home LAN.
    but a slow Modbus read, rediscovery's sweep and a TLS reconnect don't.
 9. [OTA and rollback](on-device-checks.md#ota-and-rollback): a good update;
    the refusals, including an unsigned image and one signed with another
-   key; a key change; and the bad images that must roll back.
+   key; a key change over USB (decision 72); and the bad images that must
+   roll back.
 
 **Then the production board (SKU 28771):** [its
 section](on-device-checks.md#the-production-board-before-the-cutover), which
