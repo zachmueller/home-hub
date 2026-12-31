@@ -13,7 +13,7 @@ the board checks in `docs/on-device-checks.md`, and the cutover's steps in
 | 1 | Unpack and check the parts | You | The parts |
 | 2 | Bench checks on the spare board, part 1 (done 2026-12-31) | Agent, with you at the bench | Stage 1, the spare board, the bench network |
 | 3 | Bench checks on the spare board, part 2 (done 2026-12-31) | Agent, with you at the bench | Stage 2 |
-| 4 | Ready for the cutover | You and an agent | Stage 3, the production board, the SSD, the old Pi |
+| 4 | Ready for the cutover (done 2027-01-01) | You and an agent | Stage 3, the production board, the SSD, the old Pi |
 | 5 | The cutover | You, with an agent on the Mac | Stage 4 |
 | 6 | The AWS decommission | You, with an agent reviewing | A day or so of good data after stage 5 |
 | 7 | Afterwards | Agent, with you for the Pi | Stage 5 (the import can start before stage 6) |
@@ -216,6 +216,12 @@ anything still unchecked.
 ```
 
 ## Stage 4: ready for the cutover
+
+**Done 2027-01-01**: part A of `docs/cutover.md`, and the production board's
+checks in `docs/on-device-checks.md`. What changed on the way: the old Pi
+boots from a USB stick, so A3 changed nothing; A13, A15 and A16 ran during
+the bench run, while Colima was up; and the bench network came down before
+A12 (decision 73). The setup and the prompt below are as first written.
 
 **Hardware, set up before starting the session:**
 
