@@ -74,7 +74,7 @@ in the build plan's Progress list.
 
 No agent needed. Check:
 
-- [ ] **The parts**: the spare dev board (Waveshare ESP32-S3-ETH, SKU
+- [x] **The parts**: the spare dev board (Waveshare ESP32-S3-ETH, SKU
   28972), the production board with its PoE module (SKU 28771), the SSD
   (Kingston A400 480GB) and its USB-to-SATA adapter (UGREEN), USB-C
   cables, two Ethernet patch cables (one for the bench, one for the PoE
