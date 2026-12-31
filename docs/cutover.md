@@ -270,12 +270,16 @@ Docker install and C6's image load.
 - **C4. Boot the SSD.** Pull the Pi's power. Take the SD card out and label
   it (it's the rollback, and with it out the old logger can never start
   beside the ESP32). Plug the SSD into a blue USB 3 port, and power on.
-  Then, over `ssh <pi>`:
+  The first `ssh <pi>` warns that the host key has changed: it's a new OS at
+  the old Pi's address. Drop the old entry (`ssh-keygen -R <HUB_BIND_IP>`,
+  and the Pi's name if you use one) and accept the new key. After a
+  rollback the SD card's key, and the warning, come back. Then, over `ssh
+  <pi>`:
 
   ```sh
   findmnt -no SOURCE /             # /dev/sda2: running from the SSD
   ip -4 addr show eth0             # <HUB_BIND_IP>
-  lsusb -t                         # the adapter's driver: uas, or usb-storage with the quirk
+  lsusb -t                         # the adapter's driver (uas, or usb-storage with the quirk), at 5000M
   dmesg | grep -i -E 'uas|reset|quirk'
   ```
 
