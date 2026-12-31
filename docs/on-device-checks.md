@@ -515,6 +515,10 @@ first boot burns its eFuse too.
   make firmware-provision CA=<the hub's CA folder> PROVISION_ARGS="--modbus-host <the inverter's wired address>"
   ```
 
+  If the board is on another Mac's USB, flash it there, and make the record
+  here with `--out` and write it there (`docs/cutover.md`, "USB on another
+  Mac"): the CA key stays here, and the record is deleted once written.
+
   Reset it, and with `espflash monitor` check: it's running from `ota_0`; `NVS
   partition "nvs" is encrypted` (ESP-IDF 5.5 doesn't log "HMAC Key already
   present"); the provisioning log names `tls_cert, tls_key, modbus_host`;

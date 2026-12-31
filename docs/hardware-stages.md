@@ -38,6 +38,11 @@ the board checks in `docs/on-device-checks.md`, and the cutover's steps in
     it, and no push until you say
   - ask before anything irreversible: the first flash of each board burns
     an eFuse
+- **Every USB step runs on the bench Mac**, the second Mac that has the
+  board (stage 4, step 1), over SSH from the session's Mac, whose USB is
+  restricted: flashing, provisioning, `espefuse`, the console, and the SSD.
+  Secrets stay on the session's Mac (`docs/cutover.md`, "USB on another
+  Mac").
 - **What only you can do:** move cables, press buttons, power things on and
   off, type `sudo` passwords, use 1Password and the AWS console, and work
   the router's admin page and Home Assistant's UI. The agent says when it
@@ -305,12 +310,16 @@ The bench run, as "Bench network" says for a second Mac:
    without a reset: a console that resets the board straight after an
    `--after no-reset` write can lock up the USB link until a power cycle.
 
-The production flash needs no network, so do it on this Mac, where the CA
-and the vault are, and the provisioning record (which holds the device's
-key) never leaves it: I move the board's USB-C here, with its Ethernet
-unplugged. Decision 72: the image signed with the vault's key, written at
-ota_0 with nvs and otadata erased, is the only key the board trusts over
-the air from then on; a key change, or a lost key, means a USB flash.
+The production flash is on the bench Mac too, with the board's Ethernet
+unplugged: every USB step runs there, because this Mac's USB is
+restricted. Follow docs/cutover.md, "USB on another Mac": copy A11's signed
+image, bootloader.bin and partitions.bin over, and flash there. The
+provisioning record holds the device's key and needs the CA's key from
+1Password, so I make it here with scripts/provision --out; then you copy it
+over, write it to the mailbox, and delete both copies. Decision 72: the
+image signed with the vault's key, written at ota_0 with nvs and otadata
+erased, is the only key the board trusts over the air from then on; a key
+change, or a lost key, means a USB flash.
 
 Rules: never connect to the real inverter. The production board's bench run
 is on the bench network only, and after its production flash its Ethernet
@@ -347,8 +356,11 @@ checked against part A.
    and the `admin` certificate. The bench network and the tunnel aren't
    needed: from C9 the board is on the home LAN, with the Pi and the
    inverter.
-4. For C11's fallback, either Mac and a USB-C cable to the board: it needs
-   only USB, and `--settings-only` needs no CA or 1Password.
+4. For C11's fallback, and the console if C14's update is refused, the
+   bench Mac, since every USB step runs there. It's a desktop, so the board
+   goes to it: Ethernet out first (which powers it off), then USB-C at the
+   bench Mac. The `--settings-only` record is made on the main Mac with
+   `--out` and written there (`docs/cutover.md`, "USB on another Mac").
 5. Expect that a Mac with endpoint security on the home LAN may raise an
    alert if the board ever loses the inverter for 120s: rediscovery then
    sweeps the LAN's /24 for port 502, which looks like a port scan (stage
@@ -382,6 +394,11 @@ vault's key, the one the board trusts; if it's refused with a signature
 error, only a USB flash fixes it, so stop and tell me rather than retry.
 And never publish a retained message on cmd/ or ha/sigen_inverter/set:
 a retained command published while the board is connected is acted on.
+
+Every USB step (C11's fallback, and the console) runs on the bench Mac
+(ssh <login on the bench Mac>), with the board taken to it: this Mac's USB
+is restricted. Make any provisioning record here with --out, and follow
+docs/cutover.md, "USB on another Mac".
 
 Rules: the old logger and the ESP32 must never poll the inverter at the
 same time. If we roll back, the ESP32's Ethernet comes out first. If the

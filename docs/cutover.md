@@ -23,10 +23,40 @@ in `.env` files, or in 1Password:
 | `<old logger>` | The old logger's folder on the Pi (its repo checkout) |
 | `<YYYYMMDD>` | The Pi's local date of the old logger's last hour |
 | `<bucket>`, `<live_cert_id>`, `<site>` | From the old repo's `cloud.json` |
+| `<usb mac>` | SSH to the Mac that does the USB steps, if it isn't this one |
 
 Commands on the Mac run from this repo's root unless they say otherwise.
 `docs/hardware-stages.md` says when each part happens, and has the prompts
 for the agent sessions that help with them.
+
+## USB on another Mac
+
+The board's USB steps (A12's flash and provisioning, C11's fallback, and the
+console) can run on a second Mac, the USB Mac, if this one can't use USB
+devices. It needs `espflash` and `espefuse` (esptool), and key-based SSH
+from here. Over SSH, Homebrew's `bin` may not be on its `PATH`: add
+`/opt/homebrew/bin` to the commands sent. Everything else stays
+here, and 1Password and the CA key never leave this Mac:
+
+- **Images** hold nothing secret. Copy them over: the signed image, and
+  `bootloader.bin` and `partitions.bin` from the build
+  (`firmware/sigen-esp32/target/xtensa-esp32s3-espidf/release/`). Run the
+  README's flash commands there.
+- **Provisioning records** do hold a secret: the device's new key. Make
+  each one here, copy it over, write it to the mailbox (`spare`'s offset in
+  `partitions.csv`), and delete both copies straight away:
+
+  ```sh
+  R=$(mktemp -d)/record.bin
+  firmware/sigen-esp32/scripts/provision <ca folder> --modbus-host <inverter> --out "$R"
+  scp "$R" <usb mac>:record.bin && rm -r "$(dirname "$R")"
+  ssh <usb mac> 'PATH=/opt/homebrew/bin:$PATH espflash write-bin 0xC60000 record.bin; rm record.bin'
+  ```
+
+  A `--settings-only` record (C11) is made the same way, with no CA.
+- **A desktop Mac can't go to the board**, so the board goes to it: its
+  Ethernet comes out first, which also powers it off (PoE), and USB-C
+  powers it at the USB Mac.
 
 ## A. Before the cutover
 
@@ -129,7 +159,8 @@ inverter, and the production ESP32 stays off every network.
   It must be a build from after commit `868879a` (`docs/security.md`, "Fixed
   at the first flash"): anything current is.
 - **A12. The production ESP32, flashed and provisioned** with A11's image,
-  the hub's CA and `--modbus-host <inverter>`, with its Ethernet unplugged:
+  the hub's CA and `--modbus-host <inverter>`, with its Ethernet unplugged,
+  on the USB Mac if there is one ([USB on another Mac](#usb-on-another-mac)):
   `docs/on-device-checks.md`, [the production board's
   section](on-device-checks.md#the-production-board-before-the-cutover). Its
   first boot burns its eFuse, which is irreversible. From then on it stays
@@ -415,8 +446,9 @@ Docker install and C6's image load.
   Things worth acting on: dead ticks or reconnects that aren't the hourly
   recycle, p95 well above the old baseline or climbing, or a new alarm.
 
-  **Falling back to 0.5Hz** needs the Mac at the board, and changes only the
-  sample rate (the board keeps its certificate):
+  **Falling back to 0.5Hz** needs the board on a Mac's USB (the USB Mac, if
+  there is one: [USB on another Mac](#usb-on-another-mac)), and changes only
+  the sample rate (the board keeps its certificate):
 
   1. Unplug the board's Ethernet, so it stops polling. Its buffer goes with
      the power, so this costs a minute or two of data.
@@ -427,7 +459,12 @@ Docker install and C6's image load.
      espflash monitor          # reset the board: the log names `sample_period`
      ```
 
-  3. Unplug USB, and plug its Ethernet back in. `--sample-period 1` the same
+     On the USB Mac, make the record here with `--out` and write it there,
+     as [USB on another Mac](#usb-on-another-mac) says, then run `espflash
+     monitor` there. Taking the board to a desktop Mac costs the minutes it's
+     away.
+  3. Unplug USB, and plug its Ethernet back in (back at its switch port, if
+     it went to the USB Mac). `--sample-period 1` the same
      way goes back to 1Hz.
 - **C12. Home Assistant's broker login**: `deploy/homeassistant/README.md`,
   "What has to be done in the UI", with `tls/ca.pem`, `homeassistant.pem`
@@ -476,7 +513,8 @@ Docker install and C6's image load.
   `availability` goes `offline` and back to `online`, `ota_state` is
   `pending_verify`, and after 5 healthy minutes it's `ok`. If nothing
   happens, the router's log says whether it refused the command, and
-  `espflash monitor` on USB says why the board did. A failed update leaves
+  `espflash monitor` on USB (on the USB Mac, with the board taken to it)
+  says why the board did. A failed update leaves
   the running image alone, and a new one that never gets healthy rolls back
   by itself within 30 minutes.
 - **C15. The first `docker stats`**, after an hour or so:

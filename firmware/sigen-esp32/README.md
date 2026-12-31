@@ -97,6 +97,10 @@ espflash monitor
 The offsets are `partitions.csv`'s. `make firmware-build` writes
 `partitions.bin` next to the bootloader.
 
+To flash from a Mac other than the one with the build and the CA, see
+`docs/cutover.md`, "USB on another Mac": the images are copied over, and
+provisioning records are made here with `scripts/provision --out`.
+
 After that, updates go over the air: copy `out/<version>.bin` (signed) and
 its `.sha256` into the hub's `firmware/sigen-esp32/` folder, then send the OTA
 command to `ha/sigen_inverter/set`.
