@@ -394,7 +394,8 @@ mosquitto_sub and mosquitto_pub as admin (the admin certificate is in
 ~/.config/home-hub/). I run everything on the old Pi and the new Pi, the
 physical steps, and anything that reads 1Password (C10's counter-check
 under op run). For those, give me the exact command and read back the
-output I paste.
+output I paste. My 1Password vault for the hub is <vault> (the runbook's
+placeholder; the scripts take it as VAULT).
 
 Decision 72 matters twice. C14's smoke-test update is signed with the
 vault's key, the one the board trusts; if it's refused with a signature

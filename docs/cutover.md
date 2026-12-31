@@ -25,6 +25,7 @@ in `.env` files, or in 1Password:
 | `<YYYYMMDD>` | The Pi's local date of the old logger's last hour |
 | `<bucket>`, `<live_cert_id>`, `<site>` | From the old repo's `cloud.json` |
 | `<usb mac>` | SSH to the Mac that does the USB steps, if it isn't this one |
+| `<vault>` | The 1Password vault with the hub's secrets. The scripts that read it (`make-certs`, `sign-image`, and so `scripts/provision` and `make firmware-image`) take it from `VAULT`, and default to `Smart Home Hub`: for another, `export VAULT=<vault>` in the shell first. `.env.tpl`'s `op://` lines name it too (A7) |
 
 Commands on the Mac run from this repo's root unless they say otherwise.
 `docs/hardware-stages.md` says when each part happens, and has the prompts
@@ -109,7 +110,7 @@ inverter, and the production ESP32 stays off every network.
 - **A4. Pi OS onto the SSD**, on the Mac, with Raspberry Pi Imager: Raspberry
   Pi 4, Raspberry Pi OS Lite (64-bit), the SSD (through its adapter) as the
   storage. In the OS customisation: a hostname, a user whose password goes
-  in the `Smart Home Hub` vault, SSH with your public key only (no password
+  in `<vault>`, SSH with your public key only (no password
   login), time zone `Pacific/Auckland`, and no Wi-Fi. The key is the one on
   the Mac that runs the cutover's Mac-side steps (C6 and C14 `scp` from it):
   if you image the SSD on another Mac, paste that one in, not Imager's
@@ -138,16 +139,18 @@ inverter, and the production ESP32 stays off every network.
 
   ```sh
   for role in postgres router analyst; do
-      op item create --vault "Smart Home Hub" --category password \
+      op item create --vault "<vault>" --category password \
           --title "pg-$role" --generate-password='letters,digits,32'
   done
   ```
 
 - **A7. The Pi's `.env`**: `deploy/README.md`, step 1. `HUB_BIND_IP`,
-  `PG_HBA_ANALYST_ADDRESS` (`/32`) and `FIRMWARE_BASE_URL` from A5.
+  `PG_HBA_ANALYST_ADDRESS` (`/32`) and `FIRMWARE_BASE_URL` from A5, and the
+  three `op://` lines with `<vault>` in place of `Smart Home Hub` if that
+  isn't its name.
 - **A8. The CA, once**: `deploy/README.md`, step 2 (`make-certs ca <ca
-  folder>`). Its key goes into the vault as the `tls-ca` document, and the
-  local copy is deleted. Keep the folder: it records every certificate
+  folder>`). Its key goes into `<vault>` as the `tls-ca` document, and the
+  local copy is deleted once `op document get` gives back the same key. Keep the folder: it records every certificate
   issued.
 - **A9. The hub's certificates, and `admin`'s**: `deploy/README.md`, step 3
   (`make-certs hub <ca folder> tls router.toml --ip <HUB_BIND_IP>`, from
@@ -158,8 +161,9 @@ inverter, and the production ESP32 stays off every network.
   firmware/sigen-esp32/scripts/sign-image --new-key ~/firmware-signing.pem
   ```
 
-  Store it as it says, as the `firmware-signing` document in the vault, then
-  delete the local file. From then on `make firmware-image` reads it from
+  Store it as it says, as the `firmware-signing` document in `<vault>`, then
+  delete the local file once `op document get firmware-signing` gives back
+  the same bytes (`cmp`). From then on `make firmware-image` reads it from
   1Password.
 - **A11. The production firmware image.** Fill in
   `firmware/sigen-esp32/.env` from its `.env.example`: `SIGEN_MQTT_HOST` is
@@ -383,7 +387,7 @@ Docker install and C6's image load.
   ```
 
 - **C8. Home Assistant's owner account**, at `http://<HUB_BIND_IP>:8123`,
-  with its password in the vault. Its broker login can wait until C12: it
+  with its password in `<vault>`. Its broker login can wait until C12: it
   isn't needed for data to reach the database.
 - **C9. Start the ESP32.** Watch the broker from the Mac as `admin` first:
 
@@ -405,7 +409,7 @@ Docker install and C6's image load.
 
   ```sh
   PG_HOST=<HUB_BIND_IP> PG_CA_FILE=<ca folder>/ca.pem \
-  PG_ANALYST_PASSWORD='op://Smart Home Hub/pg-analyst/password' \
+  PG_ANALYST_PASSWORD='op://<vault>/pg-analyst/password' \
       op run -- make counter-check COUNTER_ARGS="--old ../data/cutover/old-last.txt"
   ```
 
