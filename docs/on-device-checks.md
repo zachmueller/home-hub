@@ -2,7 +2,8 @@
 
 WP7 built the firmware without a board, and the security work
 (`docs/security.md`, decisions 57–65) added TLS, encrypted NVS, provisioning
-and signed images, also without one. So everything here is still unchecked.
+and signed images, also without one. The spare board passed every check
+here on 2026-12-31; what's left is the production board's.
 This is the only detailed list of them: `docs/cutover.md`'s bench section
 gives the order to run them in, and links here. Each item says what to check
 and what the firmware relies on.
@@ -52,13 +53,18 @@ after its first sweep, for at least 20 minutes, while pings and open
 connections still worked. The board can be on a second Mac, with the dev
 stack still on the first: see step 4.
 
-1. **Internet Sharing.** First turn off IP on the board's port: System
-   Settings → Network → that port → Details… → TCP/IP: **Configure IPv4: Off**
-   and **Configure IPv6: Off**. Otherwise macOS runs its own DHCP client on
-   the port, gives it a `169.254.x.x` address each time the board's link comes
-   up, and from then on hands the board's DHCP broadcasts to the port, not to
-   the bridge: the bench DHCP server never answers them (found 2026-12-31;
-   turning Internet Sharing off and on clears it until the next link change).
+1. **Internet Sharing.** First turn off IP on the board's port. IPv4: System
+   Settings → Network → that port → Details… → TCP/IP: **Configure IPv4:
+   Off**. Otherwise macOS runs its own DHCP client on the port, gives it a
+   `169.254.x.x` address each time the board's link comes up, and from then
+   on hands the board's DHCP broadcasts to the port, not to the bridge: the
+   bench DHCP server never answers them (found 2026-12-31; turning Internet
+   Sharing off and on clears it until the next link change). IPv6: the menu
+   offers only Link-local only, not Off, which leaves the port an `fe80::`
+   address on the board's cable. Turn it off with `sudo networksetup
+   -setv6off "<the port's service name>"` (`networksetup
+   -listallnetworkservices` lists them), and check that `networksetup
+   -getinfo` says `IPv6: Off` and `ifconfig` shows no `inet6` on the port.
    Then System Settings → General → Sharing → Internet
    Sharing → ⓘ: share the connection from Wi-Fi to the Ethernet port the board
    is on, then turn it on. macOS then gives that port a private /24 with a
@@ -180,8 +186,10 @@ stack still on the first: see step 4.
    data, and the image server serves images, which hold nothing secret.
    Nothing on the home LAN routes to the bench network.
 
-Afterwards, stop `socat`, `fake-modbus` and the image server, and turn
-Internet Sharing off. The bench address in the dev broker's certificate is
+Afterwards, stop `socat`, `fake-modbus`, the image server, any packet
+capture and the SSH tunnel, and turn Internet Sharing off. If the port is
+needed for anything else, set its IPv4 and IPv6 back to automatic
+(`networksetup -setdhcp` and `-setv6automatic`). The bench address in the dev broker's certificate is
 harmless, but to drop it: delete `dev/certs/mosquitto.*`, then `make
 dev-certs` and `make dev-up`.
 
@@ -289,13 +297,19 @@ dev-certs` and `make dev-up`.
   in the past), the board still connects.
   Done 2026-12-31 on the spare. (The router does check them, and refused the
   expired one.)
-- [ ] **Memory**: `free_heap_bytes` after the first TLS connection, against
+- [x] **Memory**: `free_heap_bytes` after the first TLS connection, against
   the same figure from the WP7 build without TLS. The largest free internal
   block (`heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)` in a debug
   build) stays comfortably above what a handshake needs (tens of KB).
   2026-12-31, the first half: `free_heap_bytes` 2.38MB disconnected and
   2.35MB connected, so a TLS session costs about 29KB (no WP7 figure exists:
-  it never ran on a board). The largest free block is still to measure.
+  it never ran on a board).
+  Done 2026-12-31 on the spare, with a throwaway build (not committed) that
+  logged the internal heap every 15s. Before connecting: 294KB free, the
+  largest block 221KB. Connected: 262KB free, the largest block 184 to
+  188KB, and the low-water mark 223KB, so the handshake's peak took about
+  40KB beyond what the session keeps. The total free heap matched
+  `free_heap_bytes` (2.36MB).
 - [x] **Handshake time**: from `MQTT_EVENT_BEFORE_CONNECT` to `Connected`,
   with debug logging. A few hundred milliseconds is expected.
   Done 2026-12-31 on the spare, from the packet capture instead: about 0.7s
@@ -442,13 +456,22 @@ it.
   Done 2026-12-31 on the spare, every one, with a server that misbehaves on
   purpose (step 6 of the bench section). A truncated download says only
   `ESP_FAIL`.
-- [ ] **A key change, over USB** (decision 72): an image signed with a new
+- [x] **A key change, over USB** (decision 72): an image signed with a new
   key, written over USB at `ota_0` with `otadata` erased, boots and keeps
   its NVS (it logs in with its certificate). After it, an update signed with
   the new key installs, and one signed with the old key alone is refused.
   2026-12-31: over the air it can't be done. An image signed with both keys
   installed, but then trusted only the old one: an image signed with the new
   key alone was refused, and one with the old key alone installed.
+  Done 2026-12-31 on the spare, over USB: the image signed with the second
+  throwaway key booted from `ota_0`, opened the encrypted NVS, and logged in
+  with the certificate already there (no provisioning record). An update
+  signed with the new key installed and was marked valid 5 minutes later.
+  One signed with the old key alone was refused at `esp_ota_end()` ("Secure
+  boot signature verification failed", `ESP_ERR_OTA_VALIDATE_FAILED`), and
+  the board carried on. Send that one only after the update is marked
+  valid: while it's pending verify, every command is refused anyway. The
+  bench image, signed with the first key, went back the same way.
 - [x] **A bad image rolls back on a reset**: an image that panics at start-up
   boots once, resets, and the bootloader goes back to the previous slot, which
   then reports `ota_state` `rolled_back`.
