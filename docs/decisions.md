@@ -1731,13 +1731,23 @@ Two results contradicted the design, and Zach chose what to do about both.
   `cmdline.txt` before C13's reboot, and the containers were recreated
   after it (agreed with Zach). The runbook now does it at C5, where it
   costs the gap nothing, and `deploy/README.md` says why.
-- **A hub restart can lose a second.** Compose stops the router before the
-  broker, and the router's MQTT session is clean, so a reading published in
-  that moment isn't stored: one second at C13. The runbook says so now. A
-  persistent session for the router would close it; not done yet.
+- **A hub reboot can lose a second.** One second, the last before the
+  shutdown, reached the broker at C13 but not the database. Corrected
+  2027-01-01: this said Compose stops the router before the broker and the
+  router's MQTT session is clean. The session isn't clean: the broker logs
+  the router's login with clean session off (`c0`), and the router logs
+  `session_present=true` when it reconnects. The probable cause, not
+  confirmed because that boot's logs went when C13's containers were
+  recreated: on a host reboot Docker stops every container at once and
+  ignores `depends_on`, so Postgres can be gone before the router's SIGTERM
+  flush, and the router had already acked the reading (decision 24's ack
+  once handled). A `docker compose stop` or `restart` keeps Compose's order and
+  loses nothing. Closing it for reboots would mean stopping the stack in
+  Compose's order before Docker's own shutdown; not done yet.
 - **The deploy bundle went into 1Password before C12's deletion**, as one
   document, at Zach's request. The vault already holds the CA key that can
   issue everything in it again, so it adds little exposure.
-- **The old stick holds one hour that never reached S3**: a stranded `.bin`
-  from 2026-11-26, the known short day. A copy is beside the repo, for
+- **The old stick holds about 10 minutes that never reached S3**: a
+  stranded `.bin` from 2026-11-26 (209KB), the known short day, where the
+  archive has nothing for several hours. A copy is beside the repo, for
   part E to decide on.

@@ -327,8 +327,8 @@ copy and load about 4.
 
   A stranded block from an earlier day (an un-rotated `.bin` that rotation
   moved past) isn't this hour's, and the uploader never uploads a `.bin`, so
-  that hour is only on the stick. 2027-01-01 found one, from 2026-11-26 (the
-  known short day in part E's table): it was copied to `../data/cutover/`
+  its data is only on the stick. 2027-01-01 found one, about 10 minutes from
+  2026-11-26 (the known short day in part E's table): it was copied to `../data/cutover/`
   with `scp`, checked with `sha256sum`, and left on the stick. Do that
   before C3's shutdown, and decide later whether to add it to the archive.
   `ls data/*.bin` lists it too: only a `.bin` of today's stem is C2's.
@@ -604,11 +604,15 @@ copy and load about 4.
   `<HUB_BIND_IP>` is up (`deploy/README.md`, "Things worth knowing"). The
   ESP32 buffers while the broker's down: afterwards `docker compose ps` is
   healthy again, and the ESP32's `buffer_samples` drains back to 0. It can
-  still lose a second. Compose stops the router before the broker it depends
-  on, and the router's session is clean, so a reading the board publishes in
-  that moment reaches the broker but never the database. 2027-01-01: back in
-  43 seconds, 48 samples buffered and drained within a minute, and one
-  second (the last before the shutdown) missing from `readings`.
+  still lose a second. On a host reboot Docker stops every container at
+  once, ignoring `depends_on`, so Postgres can be gone before the router's
+  SIGTERM flush of a reading it has already acked. That's the probable
+  cause, not a confirmed one (decision 74). It isn't the MQTT session, which
+  is persistent: the broker logs the router with clean session off. A
+  `docker compose stop` or `restart` keeps Compose's order and loses
+  nothing. 2027-01-01: back in 43 seconds, 48 samples buffered and drained
+  within a minute, and one second (the last before the shutdown) missing
+  from `readings`.
 
   Then give the containers their memory limits, now that the controller is
   on (C5). Docker dropped them when C7 created the containers, and a restart

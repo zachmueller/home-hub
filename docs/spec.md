@@ -11,7 +11,7 @@ implements it.
 The rules every device follows when publishing to Mosquitto on the *Home project - Raspberry Pi home hub*. Part of *Home project - Home telemetry architecture*.
 
 > **Status**
-> Draft v1. Items marked `TODO` need a decision before the first device is built.
+> v1, live since the cutover on 2027-01-01. The first device, `sigen_inverter`, publishes to the hub at 1Hz. No `TODO`s are left open.
 
 > **All device firmware is custom Rust**
 > Every ESP32 device runs firmware written from scratch in *Rust*, using the shared `telemetry-spec` crate. No ESPHome anywhere.
@@ -33,6 +33,8 @@ The rules every device follows when publishing to Mosquitto on the *Home project
 - The router publishes all Discovery configs, because it already holds the HA allowlist. When an entity leaves the allowlist, the router clears its config by publishing an empty retained payload.
 - Whether a device is guarded or direct is decided in *Q. How should Home Assistant commands reach devices*.
 - Devices drop any command that arrives with the retain flag set, so a stray retained command can't replay on reconnect.
+    - **Only after a reconnect** (found on the bench, 2026-12-31, repo decision 72). MQTT 3.1.1 clears the retain flag when the broker passes a message to a client that's already subscribed. So a retained command published while the device is connected arrives as an ordinary one, and is acted on. The guard still stops the replay it's for. Accepted as is, rather than moving devices to MQTT 5: only the router and `admin` may write a guarded device's `cmd/` topic, the router never retains, and an OTA command still faces its own checks.
+- The router publishes its own health as device `hub`, on `telemetry/hub/state` and `telemetry/hub/availability` (with a Last Will), like any other device.
 
 ## Payload format
 
@@ -81,7 +83,7 @@ One batched JSON message per sampling cycle, so a device doesn't send one messag
 - `ts` is when the reading was taken, not when it was sent. This keeps it correct for readings buffered on the device and replayed later.
 - No router-time fallback. Router time can't tell a live message from a replayed one, so it would stamp a whole backlog with the arrival time.
 - ISO 8601 UTC with milliseconds, as in the example payload.
-- `TODO` (router): flag messages whose `ts` is more than a few minutes in the *future* relative to arrival, as a clock-fault indicator. A `ts` in the past is normal during replay.
+- **The router flags a `ts` in the future** as a clock fault: more than 5 minutes ahead of arrival by default (`future_ts_threshold` in its config). The message is logged, counted in `messages_future_ts` and still stored. A `ts` in the past is normal during replay.
 
 ## Availability
 
