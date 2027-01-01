@@ -14,7 +14,7 @@ the board checks in `docs/on-device-checks.md`, and the cutover's steps in
 | 2 | Bench checks on the spare board, part 1 (done 2026-12-31) | Agent, with you at the bench | Stage 1, the spare board, the bench network |
 | 3 | Bench checks on the spare board, part 2 (done 2026-12-31) | Agent, with you at the bench | Stage 2 |
 | 4 | Ready for the cutover (done 2027-01-01) | You and an agent | Stage 3, the production board, the SSD, the old Pi |
-| 5 | The cutover | You, with an agent on the Mac | Stage 4 |
+| 5 | The cutover (done 2027-01-01, but PoE) | You, with an agent on the Mac | Stage 4 |
 | 6 | The AWS decommission | You, with an agent reviewing | A day or so of good data after stage 5 |
 | 7 | Afterwards | Agent, with you for the Pi | Stage 5 (the import can start before stage 6) |
 
@@ -347,6 +347,15 @@ checked against part A.
 ```
 
 ## Stage 5: the cutover
+
+**Done 2027-01-01**, all but PoE: part C of `docs/cutover.md`, with a gap
+of 35m 34s. The board got no power from its PoE switch port at C9, so it
+runs from USB-C at a router port until that's fixed (an open task in
+`docs/on-device-checks.md`). What changed on the way is in the runbook's
+C steps and decision 74: the agent ran the commands on both Pis and the
+USB Mac too, the new Pi's `sudo` needs a password, and the memory limits
+needed `cgroup_enable=memory`. The setup and the prompt below are as
+first written.
 
 **Hardware, set up before starting the session:**
 

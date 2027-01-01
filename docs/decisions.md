@@ -1711,3 +1711,33 @@ Two results contradicted the design, and Zach chose what to do about both.
   `--after hard-reset` and a console's reset came up in the ROM's download
   mode. The spare didn't do that. Why isn't known; the RESET button works
   either way.
+
+## 74. The cutover (stage 5, 2027-01-01)
+
+`docs/cutover.md`, part C. The gap was 35m 34s. What was decided on the way:
+
+- **The board stays at 1Hz** (decision 71's open choice). Its first hour had
+  no dead ticks, reconnects or rediscoveries, no inverter alarm, and
+  latency like the old logger's at a third of the rate. Zach chose it; a
+  day's and a week's history are the next looks (part E).
+- **PoE waits for the switch's installer.** The board got no power from
+  its switch port, the first time its PoE module was used. Rather than
+  stretch the gap, Zach put it on a USB-C charger at an ordinary router
+  port, and C10 to C14 passed like that. The follow-up is an open task in
+  `docs/on-device-checks.md`, and its PoE box stays unticked.
+- **The memory limits needed the kernel's memory controller**, which
+  Raspberry Pi OS leaves off, so every `mem_limit` in `compose.yaml` was
+  dropped without a failure. `cgroup_enable=memory` went into
+  `cmdline.txt` before C13's reboot, and the containers were recreated
+  after it (agreed with Zach). The runbook now does it at C5, where it
+  costs the gap nothing, and `deploy/README.md` says why.
+- **A hub restart can lose a second.** Compose stops the router before the
+  broker, and the router's MQTT session is clean, so a reading published in
+  that moment isn't stored: one second at C13. The runbook says so now. A
+  persistent session for the router would close it; not done yet.
+- **The deploy bundle went into 1Password before C12's deletion**, as one
+  document, at Zach's request. The vault already holds the CA key that can
+  issue everything in it again, so it adds little exposure.
+- **The old stick holds one hour that never reached S3**: a stranded `.bin`
+  from 2026-11-26, the known short day. A copy is beside the repo, for
+  part E to decide on.

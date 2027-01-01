@@ -1,8 +1,8 @@
 # Sizing
 
 Measured figures, to replace the estimates in the design notes as they come
-in. Everything here was measured on the Mac's dev stack (Docker in an arm64
-Linux VM), not on the Pi, so treat it as a first look.
+in. Everything down to "On the Pi" was measured on the Mac's dev stack
+(Docker in an arm64 Linux VM), not on the Pi, so treat it as a first look.
 
 ## Router memory and CPU (WP3, 2026-12-21)
 
@@ -228,8 +228,9 @@ the per-tier figures were taken.
 
 ## Still to measure
 
-- Everything again on the Pi, after the cutover (WP8), including the real
-  1Hz data's compression.
+- Everything again on the Pi with a week of data (the cutover's part E),
+  including the real 1Hz data's compression. "On the Pi" below is only
+  its first hour.
 
 
 ## The Pi's stack, idle (WP4, 2026-12-21)
@@ -249,3 +250,34 @@ memory budget:
 Home Assistant is the only one near its estimate at idle, and it has no
 devices or history yet. TimescaleDB's figure means little until it holds
 data: `shared_buffers` alone is 384MB once it fills.
+
+## On the Pi
+
+### The first `docker stats` (cutover C15, 2027-01-01)
+
+On the Pi 4 (4GB, Raspberry Pi OS Lite on Debian 13, Docker 29.10), from
+the SSD, 66 minutes after the ESP32 started publishing at 1Hz and 24 minutes
+after the containers were last created, with their limits. The database
+held 57,855 readings (17MB), and Home Assistant had one MQTT entry, its
+Discovery entities, one phone and a few minutes of history.
+
+| Service | Memory | Limit | Of the limit | CPU | Rehearsal, idle |
+|---|---|---|---|---|---|
+| Home Assistant | 499.5MiB | 1.172GiB | 41.6% | 0.69% | 385–520MiB |
+| TimescaleDB | 54.3MiB | 1.465GiB | 3.6% | 0.01% | 40–50MiB |
+| Mosquitto | 2.7MiB | 128MiB | 2.1% | 0.12% | 1.5MiB |
+| Router | 2.2MiB | 256MiB | 0.9% | 0.11% | 1.3MiB |
+| Firmware server | 2.6MiB | 32MiB | 8.0% | 0.00% | 2.1MiB |
+
+The Pi as a whole: 825MiB used of 3,788MiB, 2,963MiB available, no swap
+used, a load average of 0.2. Everything is within its limit by a wide
+margin, and close to the rehearsal's idle figures: the 1Hz stream costs the
+router, the broker and the database next to nothing. Home Assistant is the
+one that matters, as the note expected. TimescaleDB is far below its
+`shared_buffers` (384MB) because it has read almost nothing yet: that grows
+with the history import and a week of data.
+
+Taken early: the runbook says after an hour or so, and the containers had
+been created 24 minutes before (the memory limits needed them recreated,
+`docs/cutover.md`, C7). Home Assistant, already at 504MiB straight after
+starting, is the one to measure again with a week of history.

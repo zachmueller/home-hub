@@ -96,6 +96,15 @@ mosquitto_sub -h <HUB_BIND_IP> -p 8883 --cafile <ca folder>/ca.pem \
 
 ## Things worth knowing
 
+- **The memory limits need the kernel's memory controller.** Raspberry Pi
+  OS turns it off (`cgroup_disable=memory`), and then Docker drops every
+  `mem_limit` when it creates a container, with a warning (`Limitation
+  discarded`), and `docker stats` shows the Pi's whole memory as each
+  limit. Append `cgroup_enable=memory` to the one line of
+  `/boot/firmware/cmdline.txt`, reboot, check
+  `/sys/fs/cgroup/cgroup.controllers` lists `memory`, then `docker compose
+  up -d --force-recreate`: a container created without its limit keeps
+  running without it (`docs/cutover.md`, C5 and C13).
 - **`HUB_BIND_IP` must be up before Docker starts.** Every published port
   is bound to the Pi's LAN address and not to every interface. If the Pi boots and Docker starts before that address
   exists, the containers can't bind and don't start. Give the Pi a static

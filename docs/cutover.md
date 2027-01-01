@@ -1,9 +1,19 @@
 # Cutover runbook
 
 Moving the Sigenergy logging from the old logger on the Pi to the ESP32, and
-the Pi itself to the hub. Every step is run by hand, by Zach. Part A ran on
-2027-01-01 (stage 4 of `docs/hardware-stages.md`), and nothing after it has
-run yet: fix this file wherever it turns out wrong.
+the Pi itself to the hub. Part A ran on 2027-01-01 (stage 4 of
+`docs/hardware-stages.md`), and part C the same day (stage 5), with the
+fixes below: the board's PoE is the one thing still open. Parts D and E
+haven't run yet: fix this file wherever they turn out wrong.
+
+**Who ran what in part C, which worked well:** an agent session on the Mac
+ran every command it could, over SSH on the old Pi, the new Pi and the USB
+Mac, and `sudo` where it needed no password. Zach did the physical steps,
+anything that reads 1Password (C10's `counter-check` under `op run`, and
+storing passwords), Home Assistant's UI (C8, C12), and every `sudo` on the
+new Pi, whose user needs a password (C5, the `cmdline.txt` change, C13,
+C14's install, C16). The session gave those as one command each, and asked
+before C1, the old Pi's shutdown, C12's deletion, C13 and C14's OTA.
 
 There's one data gap, from stopping the old logger (step C1) until the ESP32
 publishes to the hub (C9), because the hub is the same Pi. Everything that
@@ -273,6 +283,10 @@ is step A12. It needs the hub's CA (A8) and the production image (A11).
 
 The gap starts at C1. Allow about half an hour to C9: most of it is C5's
 Docker install and C6's image load.
+On 2027-01-01 it was 35m 34s, with two hold-ups: the SSD's first boot hung
+(C4, about 14 minutes), and the board got no power over PoE (C9, about 9).
+Without them, C4 to C9 took about 17 minutes: C5 took under 2, and C6's
+copy and load about 4.
 
 - **C1. Stop the old logger**, just after its hourly rotation, so the least
   data is in an open file. Go by the newest file, not the clock: `ls -t
@@ -281,7 +295,7 @@ Docker install and C6's image load.
   a second or two later each hour. On the old Pi:
 
   ```sh
-  systemctl list-units --all 'sigen*'      # expect the five below (the old config.json can rename them)
+  systemctl list-units --all 'sigen*'      # the four below, and the inactive .services of the two timers (the old config.json can rename them)
   sudo systemctl stop sigen-watchdog.timer sigen-logger.service sigen-live.service
   ```
 
@@ -292,9 +306,14 @@ Docker install and C6's image load.
   would send a "capture stalled" alert all through the cutover, so it stops
   first. Leave the uploader for C2. Don't disable anything: if there's a
   rollback, they should start again on their own.
+
+  2027-01-01: stopped at :12, mid-hour, by choice, rather than wait for the
+  :55 rotation. It made no difference, because the handler gzips the open
+  hour (C2).
 - **C2. The final partial hour.** The decommission note says the logger's
   `SIGTERM` handler gzips the open hour. The old repo's `docs/MIGRATION.md`
-  says it's left as a `.bin`. So check, in `<old logger>`:
+  says it's left as a `.bin`. 2027-01-01: the note is right, and the
+  handler gzipped it. Still check, in `<old logger>`:
 
   ```sh
   ls data/*.bin 2>/dev/null                 # nothing, if the handler gzipped it
@@ -306,6 +325,13 @@ Docker install and C6's image load.
   sudo systemctl stop sigen-sync.timer
   ```
 
+  A stranded block from an earlier day (an un-rotated `.bin` that rotation
+  moved past) isn't this hour's, and the uploader never uploads a `.bin`, so
+  that hour is only on the stick. 2027-01-01 found one, from 2026-11-26 (the
+  known short day in part E's table): it was copied to `../data/cutover/`
+  with `scp`, checked with `sha256sum`, and left on the stick. Do that
+  before C3's shutdown, and decide later whether to add it to the archive.
+  `ls data/*.bin` lists it too: only a `.bin` of today's stem is C2's.
 - **C3. The last record, and the cutover time.** On the Mac, while the Pi
   shuts down (`sudo shutdown -h now` on it):
 
@@ -321,29 +347,57 @@ Docker install and C6's image load.
 
   - The last `.bin.gz` it read is C2's: that's the check that it reached S3.
   - It should say `latest record`, not `DEVICE NOT ANSWERING`, and list all
-    six counters. It also warns `no record of ANY kind for …s`, since the
-    logger has stopped: that's expected here.
+    six counters. It also warns `no record of ANY kind for …s` once the
+    logger has been stopped for over 90s: that's expected here.
   - Its time is UTC (that's `TZ=UTC`), and it's **the cutover time**: the
     last record in the archive. Write it down. For the history import later,
     `--before` is one second after it (the time is cut to the second).
+    Its UTC day can be the day before the local one (in New Zealand, any
+    cutover before 13:00 in summer): that's part E's `--to`.
+  - The sync needs the `solar` profile's SSO session. If it's close to
+    expiring (its token in `~/.aws/sso/cache/`), `aws sso login --profile
+    solar` before C1, so C3 doesn't stop for a browser. Running C3's
+    commands once before C1, on the day's synced files, also checks them
+    with nothing at stake.
 - **C4. Boot the SSD.** Pull the Pi's power. Take the old USB stick out
   first, and label it (it's the rollback, and with it out the old logger
   can never start beside the ESP32). Never power the Pi with both plugged
   in: it boots whichever USB disk it finds first. Plug the SSD into a blue
   USB 3 port, and power on.
+
+  The first boot resizes the root partition and gives the disk a new ID,
+  rewriting `cmdline.txt` and `fstab` to match. It should answer `ssh`
+  within about 3 minutes, and show up by its new hostname in the router's
+  DHCP list. 2027-01-01: it hung instead, with the red LED on, the green
+  flickering and the Ethernet link up, but no ping and no `ssh`, for about
+  14 minutes. One power cycle got past it: the next boot finished the setup
+  and came up within a minute. No journal was kept of the stuck boot. Only a
+  screen (the Pi 4 has micro-HDMI only) would say why. So: if there's no
+  `ssh` after 5 minutes and the LEDs look normal, power-cycle it once.
+  C13's reboot is then the first on the disk's new ID.
+
   The first `ssh <pi>` warns that the host key has changed: it's a new OS at
   the old Pi's address. Drop the old entry (`ssh-keygen -R <HUB_BIND_IP>`,
-  and the Pi's name if you use one) and accept the new key. After a
-  rollback the old stick's key, and the warning, come back. Then, over `ssh
-  <pi>`:
+  and the Pi's name if you use one, with and without `.local`) and accept
+  the new key. After a rollback the old stick's key, and the warning, come
+  back. Then, over `ssh <pi>`:
 
   ```sh
   findmnt -no SOURCE /             # /dev/sda2: running from the SSD
   ip -4 addr show eth0             # <HUB_BIND_IP>
   lsusb -t                         # the adapter's driver (uas, or usb-storage with the quirk), at 5000M
   dmesg | grep -i -E 'uas|reset|quirk'
+  sudo -n true && echo "sudo needs no password"
   ```
 
+  Imager's user needs its password for `sudo`, unlike the old Pi's. A
+  fresh Pi OS Lite has no `tmux`. So run C5 as a unit that a dropped `ssh`
+  can't stop, with the password typed once:
+  `sudo systemd-run --unit=c5-docker -p StandardOutput=append:$HOME/c5.log
+  -p StandardError=append:$HOME/c5.log /bin/sh -e ~/c5.sh`, with C5's
+  commands (without their `sudo`, with the user named in `usermod`, and
+  `tmux` added to the first install) in `~/c5.sh`. C6's `scp` needs neither
+  Docker nor `sudo`, so start it now, alongside C5.
 - **C5. Docker**, from Docker's Debian repository:
 
   ```sh
@@ -359,6 +413,21 @@ Docker install and C6's image load.
   sudo usermod -aG docker "$USER"   # then log out and back in
   ```
 
+  Then turn on the kernel's memory controller, which Raspberry Pi OS leaves
+  off (its firmware adds `cgroup_disable=memory`). Without it Docker drops
+  every `mem_limit` when it creates a container (`Your kernel does not
+  support memory limit capabilities … Limitation discarded`), and keeps them
+  dropped after a reboot. It takes effect at C13's reboot, so the gap isn't
+  made longer:
+
+  ```sh
+  sudo cp -p /boot/firmware/cmdline.txt /boot/firmware/cmdline.txt.before-cgroup
+  sudo sed -i '1 s/$/ cgroup_enable=memory/' /boot/firmware/cmdline.txt
+  cat /boot/firmware/cmdline.txt   # still one line, ending in cgroup_enable=memory
+  ```
+
+  2027-01-01: done only after C12, once C7's warning showed the limits
+  weren't applied, and the containers were recreated after C13.
 - **C6. The images and the bundle.** From the Mac:
 
   ```sh
@@ -373,6 +442,9 @@ Docker install and C6's image load.
   chmod 600 ~/home-hub/deploy/.env && rm deploy.tar.gz hub-images.tar.gz
   ```
 
+  2027-01-01: the copy took 34 seconds over the LAN and the load about 3
+  minutes. Run the load as `setsid nohup sh -c '…' > ~/c6-load.log 2>&1 <
+  /dev/null &`, so a dropped `ssh` can't stop it.
 - **C7. The stack**: `deploy/README.md`, step 5, from `~/home-hub/deploy`:
 
   ```sh
@@ -385,6 +457,11 @@ Docker install and C6's image load.
   docker compose --env-file .env ps         # every service up, and healthy where it has a check
   scripts/check-postgres-tuning
   ```
+
+  Until C13's reboot turns the memory controller on (C5), `up` warns that
+  each memory limit is discarded. The broker's log shows a TLS `unexpected
+  eof` from `127.0.0.1` every 10 seconds: that's its own health check, and
+  harmless.
 
 - **C8. Home Assistant's owner account**, at `http://<HUB_BIND_IP>:8123`,
   with its password in `<vault>`. Its broker login can wait until C12: it
@@ -404,6 +481,14 @@ Docker install and C6's image load.
   **The gap ends here.** If nothing arrives, check PoE (does the board
   power up?) and then the router's log (`docker compose --env-file .env logs
   --since 10m router`).
+
+  2027-01-01: the board got no power from its switch port, with no LEDs at
+  all. It was the first time its PoE module had been powered: both bench
+  runs were on USB-C. To end the gap, it went on a USB-C charger with its
+  Ethernet in an ordinary (non-PoE) router port, on the same LAN and the
+  same reservation. It came `online`, with `state` every second 24
+  seconds later (SNTP), and C10 to C14 all passed on it like that. Never put USB-C and a powered PoE cable on it at once. The PoE
+  follow-up is an open task in `docs/on-device-checks.md`.
 - **C10. Counter continuity**, a minute or two after C9, from the Mac on its
   reserved address:
 
@@ -476,6 +561,14 @@ Docker install and C6's image load.
   Things worth acting on: dead ticks or reconnects that aren't the hourly
   recycle, p95 well above the old baseline or climbing, or a new alarm.
 
+  2027-01-01, the first hour: no dead ticks, reconnects or rediscoveries,
+  `run_state` running, every alarm register 0, and no alarm in the Sigen
+  app. Per minute, p50 72 to 94 ms and p95 mostly 102 to 244 ms, against
+  the old logger's 51 to 114 ms medians and 105 to 205 ms p95s that
+  morning, with a few single minutes above (534, 380 and 259 ms), all after
+  C13 and C14's restarts. Zach kept 1Hz. The hourly recycle restarts its
+  clock when the board reboots, so it may not show in the first hour.
+
   **Falling back to 0.5Hz** needs the board on a Mac's USB (the USB Mac, if
   there is one: [USB on another Mac](#usb-on-another-mac)), and changes only
   the sample rate (the board keeps its certificate):
@@ -503,11 +596,32 @@ Docker install and C6's image load.
   have values. Then delete the Mac's `deploy/tls/` and
   `../data/cutover/deploy.tar.gz`: the Pi and Home Assistant have their own
   copies, and `<ca folder>` can make them again.
+  Home Assistant's MQTT form shows the certificate fields only with
+  Advanced mode on (the user's profile). 2027-01-01: the bundle, which
+  holds every file in `deploy/tls/`, was stored first as a document in
+  `<vault>` (`op document create`, then `op document get` and `cmp`).
 - **C13. A reboot**, once: `sudo reboot`. It checks that Docker starts after
   `<HUB_BIND_IP>` is up (`deploy/README.md`, "Things worth knowing"). The
-  ESP32 buffers while the broker's down, so it loses nothing: afterwards
-  `docker compose ps` is healthy again, and the ESP32's `buffer_samples`
-  drains back to 0.
+  ESP32 buffers while the broker's down: afterwards `docker compose ps` is
+  healthy again, and the ESP32's `buffer_samples` drains back to 0. It can
+  still lose a second. Compose stops the router before the broker it depends
+  on, and the router's session is clean, so a reading the board publishes in
+  that moment reaches the broker but never the database. 2027-01-01: back in
+  43 seconds, 48 samples buffered and drained within a minute, and one
+  second (the last before the shutdown) missing from `readings`.
+
+  Then give the containers their memory limits, now that the controller is
+  on (C5). Docker dropped them when C7 created the containers, and a restart
+  doesn't bring them back:
+
+  ```sh
+  cat /sys/fs/cgroup/cgroup.controllers     # includes memory
+  docker compose --env-file .env up -d --force-recreate
+  docker inspect -f '{{.Name}} {{.HostConfig.Memory}}' $(docker ps -q)   # not 0
+  ```
+
+  That's another 30 seconds or so without the hub: the ESP32 buffers again.
+  Do it before C14, whose new image must stay healthy for 5 minutes.
 - **C14. A smoke-test OTA update**, while you're still by the board.
   `FIRMWARE_BASE_URL` is compiled into the image, so a wrong one only shows
   when an update is needed, and then only USB fixes it. This reinstalls
@@ -547,6 +661,10 @@ Docker install and C6's image load.
   says why the board did. A failed update leaves
   the running image alone, and a new one that never gets healthy rolls back
   by itself within 30 minutes.
+  2027-01-01: the router forwarded it, the board downloaded the image 4
+  seconds later, and it was back `online` 11 seconds after going `offline`,
+  with `pending_verify`, then `ok` 5 minutes later. The firmware folder
+  belongs to root, so the `install` needs `sudo`.
 - **C15. The first `docker stats`**, after an hour or so:
 
   ```sh
@@ -558,6 +676,10 @@ Docker install and C6's image load.
   hub note's memory budget gets adjusted from it.
 - **C16. Updates**: `sudo apt-get full-upgrade -y`, then a reboot when
   convenient. It waits until now because it isn't needed to end the gap.
+  Run it under `systemd-run` like C5, with
+  `DEBIAN_FRONTEND=noninteractive` and `-o
+  Dpkg::Options::=--force-confold`, so it can't stop at a question.
+  2027-01-01: nothing to upgrade, on an image a week old, so no reboot.
 
 ## D. After the hub has proved itself: the AWS decommission
 

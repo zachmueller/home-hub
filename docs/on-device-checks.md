@@ -4,7 +4,9 @@ WP7 built the firmware without a board, and the security work
 (`docs/security.md`, decisions 57–65) added TLS, encrypted NVS, provisioning
 and signed images, also without one. The spare board passed every check
 here on 2026-12-31, and the production board its own on 2027-01-01. What's
-left is Ethernet over PoE, which is checked at the cutover (C9).
+left is Ethernet over PoE: at the cutover (C9) the board got no power from
+its switch port, so it runs from USB-C until that's fixed (an [open
+task](#open-tasks-for-zach)).
 This is the only detailed list of them: `docs/cutover.md`'s bench section
 gives the order to run them in, and links here. Each item says what to check
 and what the firmware relies on.
@@ -32,6 +34,33 @@ the cutover: use the [bench network](#bench-network). Flashing commands are in
   [W5500 pins](#board) check on the bench is what confirms the mapping. A
   wrong pin there fails safely: the driver doesn't start or the link stays
   down.
+- [ ] **Get the production board running on PoE**, with whoever set up the
+  PoE switch. At the cutover (2027-01-01, C9) the board got no power from
+  its switch port: no LEDs at all. It was the first time anything had been
+  powered through its PoE module: both bench runs were on USB-C. Since then
+  it runs from a USB-C charger, with its Ethernet in an ordinary (non-PoE)
+  port on the router. Same LAN, same DHCP reservation, so it publishes as
+  normal. Nothing has been tried on the PoE side yet. In this order:
+  1. **The switch port**: is PoE on for it, and what does the switch say
+     about it (power drawn, a detection or class fault, the PoE budget)? Is
+     the cable at the switch end in a port that gives PoE?
+  2. **The cable**: a known PoE device (a camera or access point) on the
+     same cable and port. If that powers up, the switch and cable are fine
+     and the fault is at the board. A cable with only two pairs wired, or a
+     damaged one, can pass data and still fail PoE.
+  3. **The module**: board out of its enclosure, Ethernet out first. Is the
+     PoE module fully seated on the board's PoE header, the right way round,
+     with no pin offset or bent pin? Does it have an LED of its own?
+  4. **A PoE injector** on the bench, if the above doesn't settle it, as the
+     box under [Board](#board) says.
+
+  Never have USB-C and a powered PoE cable on the board at once: nothing
+  here says the board isolates the two supplies. Unplugging it costs a minute
+  or two of data each time (its buffer goes with the power). Once it works:
+  plug it in with no USB-C, check it comes back `online` with its `states`
+  and no rediscoveries, then tick the PoE box under [Board](#board).
+  The real addresses and switch details are beside the repo, in
+  `../data/cutover/poe-followup.md`.
 
 ## Bench network
 
@@ -338,6 +367,9 @@ dev-certs` and `make dev-up`.
   switch port gives 802.3af. On the bench only with a PoE injector between
   the board and the Mac. Otherwise it's checked at the cutover, when the
   board goes on its switch port (`docs/cutover.md`, step C9).
+  Not yet: at C9 (2027-01-01) the board got no power from its switch port,
+  and it runs from USB-C for now. The follow-up is an [open
+  task](#open-tasks-for-zach).
 - [x] `reset_reason` reads `power_on` after a power cycle and `software`
   after a reboot.
   Done 2026-12-31 on the spare. Also seen: `usb_peripheral` after a reset
