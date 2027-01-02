@@ -17,6 +17,8 @@ Home Assistant writes itself.
     384MB (shorten it now)
   - `buffer_rows_dropped` is above 0
   - no `pv_power_w` for 2 minutes while the inverter's ESP32 is online
+  - the inverter's ESP32 lost any seconds of Modbus data in a minute
+    (`modbus_dead_ticks` above 0)
   - the inverter's ESP32 found it at a new Modbus address
     (`modbus_rediscoveries` above 0)
 - **Recorder:** 10 days of history.

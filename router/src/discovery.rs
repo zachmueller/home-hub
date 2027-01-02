@@ -123,12 +123,18 @@ fn device_identifier(device_id: &DeviceId) -> String {
 /// enum has to render one of its options, or Home Assistant logs a warning,
 /// so it renders the entity's current state again, or `None` (unknown) if it
 /// has none yet.
+///
+/// A sensor that has gone quiet is in the object as `null` (see
+/// [`crate::ha`]), and every template renders that as `None`, which Home
+/// Assistant shows as unknown. A number's does so by itself: `default` only
+/// replaces an undefined value, and Jinja renders `null` as `None`.
 fn value_template(sensor_id: &SensorId, discovery: &Discovery) -> String {
     let value = format!("value_json.{sensor_id}");
     if discovery.component.as_str() == "binary_sensor" {
         // Booleans arrive as 0 or 1.
         format!(
-            "{{% if {value} is defined %}}{{{{ 'ON' if {value} | float(0) != 0 else 'OFF' }}}}{{% endif %}}"
+            "{{% if {value} is defined %}}{{{{ 'None' if {value} is none \
+             else 'ON' if {value} | float(0) != 0 else 'OFF' }}}}{{% endif %}}"
         )
     } else if !discovery.value_labels.is_empty() {
         // Enums arrive as integer codes. A code with no label renders as
@@ -142,7 +148,8 @@ fn value_template(sensor_id: &SensorId, discovery: &Discovery) -> String {
         let labels = serde_json::to_string(&labels).expect("a map of strings serialises");
         format!(
             "{{% set labels = {labels} %}}\
-             {{% if {value} is defined %}}{{{{ labels.get({value} | int | string, 'None') }}}}\
+             {{% if {value} is defined %}}{{{{ 'None' if {value} is none \
+             else labels.get({value} | int | string, 'None') }}}}\
              {{% elif this.state in labels.values() %}}{{{{ this.state }}}}\
              {{% else %}}None{{% endif %}}"
         )
@@ -248,7 +255,8 @@ grid_sensor_connected = { component = "binary_sensor", device_class = "connectiv
         assert_eq!(
             config["value_template"],
             "{% if value_json.grid_sensor_connected is defined %}\
-             {{ 'ON' if value_json.grid_sensor_connected | float(0) != 0 else 'OFF' }}\
+             {{ 'None' if value_json.grid_sensor_connected is none \
+             else 'ON' if value_json.grid_sensor_connected | float(0) != 0 else 'OFF' }}\
              {% endif %}"
         );
     }
@@ -262,7 +270,8 @@ grid_sensor_connected = { component = "binary_sensor", device_class = "connectiv
             config["value_template"],
             "{% set labels = {\"0\":\"standby\",\"1\":\"running\"} %}\
              {% if value_json.run_state is defined %}\
-             {{ labels.get(value_json.run_state | int | string, 'None') }}\
+             {{ 'None' if value_json.run_state is none \
+             else labels.get(value_json.run_state | int | string, 'None') }}\
              {% elif this.state in labels.values() %}{{ this.state }}\
              {% else %}None{% endif %}"
         );

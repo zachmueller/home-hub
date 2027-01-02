@@ -14,7 +14,8 @@
 //!    replays the backlog, so the database has every second.
 //! 3. **A stalls** (B is stalled too): degraded mode starts within 10s, A
 //!    only sees a probe every 30s, `modbus_dead_ticks` counts the lost
-//!    ticks, and Home Assistant's `sigen_inverter_no_fresh_data` fires.
+//!    ticks, and Home Assistant's `sigen_inverter_modbus_dead_ticks` and
+//!    `sigen_inverter_no_fresh_data` fire.
 //!    Then A recovers, and no energy counter goes backwards across the gap.
 //! 4. **The inverter moves**: A stalls for good and B answers. Rediscovery
 //!    adopts B, `modbus_host` changes, and `sigen_inverter_address_changed`
@@ -294,7 +295,17 @@ fn bench() {
     log(format!("fake inverters: A on {a}, B on {b} (stalled)"));
 
     // The router, with the Pi's routes and Discovery.
-    let settings = Settings::from_lookup(|name| std::env::var(name).ok()).unwrap();
+    // `.env`'s certificate paths are relative to the repo, and cargo runs
+    // this test from the crate's folder.
+    let settings = Settings::from_lookup(|name| {
+        let value = std::env::var(name).ok()?;
+        if name.ends_with("_FILE") && Path::new(&value).is_relative() {
+            Some(repo().join(value).to_string_lossy().into_owned())
+        } else {
+            Some(value)
+        }
+    })
+    .unwrap();
     let config = RouterConfig::load(&repo().join("deploy/router.toml")).unwrap();
     let router_stop = CancellationToken::new();
     let router = rt.spawn(router::app::run(settings, config, router_stop.clone()));
@@ -331,6 +342,11 @@ fn bench() {
     // 1. Warm-up.
     log("1. warm-up");
     thread::sleep(Duration::from_secs(90));
+    // The router runs as a task, so an error that stops it early would only
+    // show at the end, after a failure that says nothing about it.
+    if router.is_finished() {
+        panic!("the router stopped: {:?}", rt.block_on(router));
+    }
     let rows = db.count("pv_power_w", now_s() - 60.0, now_s() - 2.0);
     assert!(
         rows >= 56.0,
@@ -388,6 +404,7 @@ fn bench() {
     // 3. A stalls, with B stalled too.
     log("3. stalling the inverter");
     let fresh_before = ha.last_triggered("sigen_inverter_no_fresh_data");
+    let dead_before = ha.last_triggered("sigen_inverter_modbus_dead_ticks");
     let stalled_at = now_s();
     let counters_before: Vec<f64> = COUNTERS.iter().map(|c| db.max(c, t0, stalled_at)).collect();
     fake_a.stall();
@@ -407,6 +424,12 @@ fn bench() {
     log(format!(
         "   degraded; the freshness alert fired {fired_after:.0}s into the stall ({fired})"
     ));
+    // The 60s health report carries the dead ticks, so this one is first.
+    let dead = ha.last_triggered("sigen_inverter_modbus_dead_ticks");
+    assert!(
+        dead.is_some() && dead != dead_before,
+        "sigen_inverter_modbus_dead_ticks didn't fire during the stall"
+    );
     // Keep it stalled past rediscovery's first sweep at 120s, which finds
     // nothing (B is stalled too).
     thread::sleep(Duration::from_secs_f64(

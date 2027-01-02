@@ -22,11 +22,24 @@
 //!
 //! **A value is only repeated while its readings keep arriving.** Once a
 //! sensor has had no reading for twice its throttle (and at least 30
-//! seconds), it's left out of the object until one arrives. Otherwise every
-//! publish would report its old value again, and Home Assistant couldn't
-//! tell a sensor that has stopped from one that is steady: an alert on "no
-//! `pv_power_w` for 2 minutes" would never fire while anything else on the
-//! device was still reporting.
+//! seconds), the next publish sends it as `null`, and keeps doing so until a
+//! reading arrives. The Discovery templates turn `null` into Home
+//! Assistant's unknown. Otherwise every publish would report its old value
+//! again, and Home Assistant couldn't tell a sensor that has stopped from
+//! one that is steady: an alert on "no `pv_power_w` for 2 minutes" would
+//! never fire while anything else on the device was still reporting.
+//!
+//! It has to be an explicit `null`, not just a missing key (decision 75).
+//! Home Assistant's MQTT entities skip a report whose value hasn't changed,
+//! and one with no value for them at all, so an entity's `last_reported`
+//! stands still both while a value is steady (PV at 0 W all night) and once
+//! it has stopped. Only a change of state tells the two apart.
+//!
+//! Going stale doesn't publish anything by itself: it's noticed at the next
+//! publish the device causes. That keeps a sensor that reports rarely (the
+//! hub's, every 15 minutes) from flickering to unknown between reports. A
+//! device whose sensor stops still publishes its other values, such as the
+//! ESP32's 60s health report while Modbus is down.
 //!
 //! Only numeric readings are routed. Text values (the payload's `states`) are
 //! stored but not sent to Home Assistant in V1.
@@ -34,7 +47,7 @@
 //! This module does no I/O and reads no clock: the caller passes the time in,
 //! so the timing can be tested exactly.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use telemetry_spec::{DeviceId, SensorId};
 
@@ -74,6 +87,9 @@ struct DeviceState {
     sensors: HashMap<SensorId, SensorState>,
     /// What Home Assistant currently has.
     published: BTreeMap<SensorId, f64>,
+    /// Sensors that have gone quiet, sent as `null` until a value is
+    /// published for them again.
+    stale: BTreeSet<SensorId>,
     /// The newest sample time routed so far.
     newest_ts_ms: i64,
 }
@@ -109,6 +125,7 @@ impl DeviceState {
                 sensor.sum = 0.0;
                 sensor.count = 0;
                 if value.is_finite() {
+                    self.stale.remove(sensor_id);
                     self.published.insert(sensor_id.clone(), value);
                     dirty = true;
                 }
@@ -124,21 +141,32 @@ impl DeviceState {
     }
 
     /// The object to publish at `now_ms`: every published value whose
-    /// sensor is still reporting.
+    /// sensor is still reporting, and `null` for each that has gone quiet.
     fn snapshot(&mut self, now_ms: i64) -> Option<String> {
-        // Forget the values of sensors that have gone quiet. If one comes
-        // back, it then counts as a change.
+        // Forget the values of sensors that have gone quiet, and send them as
+        // `null` instead. If one comes back, it then counts as a change.
         let sensors = &self.sensors;
+        let stale = &mut self.stale;
         self.published.retain(|sensor_id, _| {
-            sensors
+            let fresh = sensors
                 .get(sensor_id)
-                .is_some_and(|sensor| now_ms - sensor.last_reading_ms <= sensor.stale_after_ms)
+                .is_some_and(|sensor| now_ms - sensor.last_reading_ms <= sensor.stale_after_ms);
+            if !fresh {
+                stale.insert(sensor_id.clone());
+            }
+            fresh
         });
-        if self.published.is_empty() {
+        if self.published.is_empty() && self.stale.is_empty() {
             return None;
         }
+        let object: BTreeMap<&SensorId, Option<f64>> = self
+            .published
+            .iter()
+            .map(|(sensor_id, &value)| (sensor_id, Some(value)))
+            .chain(self.stale.iter().map(|sensor_id| (sensor_id, None)))
+            .collect();
         // Every value in the map is finite, so this can't fail.
-        serde_json::to_string(&self.published).ok()
+        serde_json::to_string(&object).ok()
     }
 }
 
@@ -170,6 +198,7 @@ impl HaRouter {
                 let state = DeviceState {
                     sensors,
                     published: BTreeMap::new(),
+                    stale: BTreeSet::new(),
                     newest_ts_ms: i64::MIN,
                 };
                 (id.clone(), state)
@@ -215,11 +244,13 @@ impl HaRouter {
             sensor.last_reading_ms = now_ms;
             match sensor.throttle {
                 Throttle::PassThrough => {
+                    device.stale.remove(sensor_id);
                     device.published.insert(sensor_id.clone(), value);
                     dirty = true;
                 }
                 Throttle::Change(_) => {
                     if device.published.get(sensor_id) != Some(&value) {
+                        device.stale.remove(sensor_id);
                         device.published.insert(sensor_id.clone(), value);
                         sensor.last_sent_ms = Some(now_ms);
                         dirty = true;
@@ -462,7 +493,7 @@ throttle = "0s"
     }
 
     #[test]
-    fn a_sensor_whose_readings_stop_drops_out_of_the_object() {
+    fn a_sensor_whose_readings_stop_is_sent_as_null() {
         // The inverter stops answering at 5s, so pv_power_w stops. The
         // device itself is fine and keeps publishing something else.
         let mut router = router();
@@ -471,12 +502,17 @@ throttle = "0s"
             let out = feed(&mut router, second * 1_000, &[("grid_import_w", 1.0)]).unwrap();
             // The 10s window that ended at 10s puts the mean in the object.
             // It stays for 30s after the last reading (twice the throttle,
-            // at least 30s), and then it's gone: Home Assistant stops
-            // hearing about pv_power_w, which is how it can tell.
-            let has_pv = out.contains("pv_power_w");
+            // at least 30s), and then it's null: Home Assistant's entity
+            // turns unknown, which is how it can tell.
             match second {
-                10..=35 => assert!(has_pv, "at {second}s: {out}"),
-                36.. => assert!(!has_pv, "at {second}s: {out}"),
+                10..=35 => assert!(
+                    out.contains(r#""pv_power_w":3000.0"#),
+                    "at {second}s: {out}"
+                ),
+                36.. => assert_eq!(
+                    out, r#"{"grid_import_w":1.0,"pv_power_w":null}"#,
+                    "at {second}s"
+                ),
                 _ => {}
             }
         }
@@ -494,11 +530,67 @@ throttle = "0s"
         // Nothing for 11 minutes: past twice its 5-minute throttle. The
         // heartbeat stops vouching for it.
         assert_eq!(tick(&mut router, 301_000).unwrap(), r#"{"run_state":1.0}"#);
-        assert_eq!(tick(&mut router, 661_000), None);
+        assert_eq!(tick(&mut router, 661_000).unwrap(), r#"{"run_state":null}"#);
         // It comes back unchanged. Home Assistant needs to hear that.
         assert_eq!(
             feed(&mut router, 700_000, &[("run_state", 1.0)]).unwrap(),
             r#"{"run_state":1.0}"#
+        );
+    }
+
+    #[test]
+    fn a_steady_value_is_never_sent_as_null() {
+        // PV sits at exactly 0 W all night. Its readings keep arriving, so
+        // the value keeps being sent: steady isn't stale.
+        let mut router = router();
+        let mut published = 0;
+        for second in 1..=600 {
+            let fed = feed(&mut router, second * 1_000, &[("pv_power_w", 0.0)]);
+            let ticked = tick(&mut router, second * 1_000 + 500);
+            for out in fed.into_iter().chain(ticked) {
+                assert_eq!(out, r#"{"pv_power_w":0.0}"#, "at {second}s");
+                published += 1;
+            }
+        }
+        // Once per 10s window.
+        assert_eq!(published, 60);
+    }
+
+    #[test]
+    fn going_stale_publishes_nothing_by_itself() {
+        // A sensor that reports every 15 minutes, like the hub's. Between
+        // reports nothing else is published for its device, so Home
+        // Assistant keeps its value rather than flickering to unknown.
+        let mut router = router();
+        assert!(feed(&mut router, 1_000, &[("grid_import_w", 5.0)]).is_some());
+        for second in 2..900 {
+            assert_eq!(tick(&mut router, second * 1_000), None, "at {second}s");
+        }
+        assert_eq!(
+            feed(&mut router, 901_000, &[("grid_import_w", 6.0)]).unwrap(),
+            r#"{"grid_import_w":6.0}"#
+        );
+    }
+
+    #[test]
+    fn null_is_sent_until_a_value_is_published_again() {
+        let mut router = router();
+        feed(&mut router, 5_000, &[("pv_power_w", 3000.0)]);
+        feed(&mut router, 10_000, &[("grid_import_w", 1.0)]);
+        assert_eq!(
+            feed(&mut router, 40_000, &[("grid_import_w", 1.0)]).unwrap(),
+            r#"{"grid_import_w":1.0,"pv_power_w":null}"#
+        );
+        // A reading arrives, but its window hasn't closed: still null.
+        feed(&mut router, 41_000, &[("pv_power_w", 2000.0)]);
+        assert_eq!(
+            feed(&mut router, 42_000, &[("grid_import_w", 1.0)]).unwrap(),
+            r#"{"grid_import_w":1.0,"pv_power_w":null}"#
+        );
+        // The window closes, and the value replaces the null.
+        assert_eq!(
+            feed(&mut router, 50_000, &[("grid_import_w", 1.0)]).unwrap(),
+            r#"{"grid_import_w":1.0,"pv_power_w":2000.0}"#
         );
     }
 

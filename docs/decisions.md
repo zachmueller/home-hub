@@ -1751,3 +1751,50 @@ Two results contradicted the design, and Zach chose what to do about both.
   stranded `.bin` from 2026-11-26 (209KB), the known short day, where the
   archive has nothing for several hours. A copy is beside the repo, for
   part E to decide on.
+
+## 75. Home Assistant learns a sensor has stopped from `null`, not `last_reported` (2027-01-02)
+
+The first night after the cutover, `sigen_inverter_no_fresh_data` fired at
+dusk and ten times at dawn, while the database had every second. PV sat at
+exactly 0 W, and the alert's premise was wrong: Home Assistant's MQTT
+entities only write their state when it changes (unless `force_update` is
+set), so `last_reported` stands still while a value is steady, not only once
+it has stopped. The bench missed it because it replays a sunny morning.
+
+- **`force_update` was tried first** (Zach's first choice) and dropped. With
+  one state topic per device, it makes every message write every entity that
+  reads the topic, even one whose key isn't in it. So the alert stopped
+  firing falsely, but also stopped firing when `pv_power_w` went quiet while
+  grid readings kept coming: the case it's for. Shown on the dev stack.
+  `expire_after` has the same problem: any message on the topic resets it.
+- **The router now sends a quiet sensor as `null`** (`router/src/ha.rs`),
+  where it used to leave it out: after twice its throttle without a
+  reading, at least 30s, as before. The Discovery templates render `null` as
+  `None`, which Home Assistant shows as unknown, for numbers, booleans and
+  enums alike, and a missing key still leaves the entity as it was. The
+  `null` stays in the object until a value is published again.
+- **Going stale doesn't publish on its own.** It's noticed at the next
+  publish the device causes. The hub's sensors are pass-through and arrive
+  every 15 minutes, so a timer would turn them unknown between reports, and
+  their `numeric_state` alerts would fire again on each return. The
+  inverter's 60s health report keeps arriving while Modbus is down, which
+  is enough.
+- **The alert is a state trigger**: `pv_power_w` unknown for 80s, about 2
+  minutes after the last reading.
+- **A second alert, `sigen_inverter_modbus_dead_ticks`**, fires when
+  `modbus_dead_ticks` is above 0 in a health report (Zach asked for both).
+  It catches a link that fails now and then without ever going quiet for 2
+  minutes, and it fires first in a full outage. `docs/cutover.md` already
+  counts any dead tick as worth acting on, and there were none in the first
+  day.
+- **Not covered:** an ESP32 that stays connected but publishes nothing at
+  all causes no publish, so no `null`, and its availability stays online.
+  Neither alert fires. And a state trigger needs a change, so an entity
+  that's already unknown when Home Assistant starts doesn't fire until it
+  has had a value.
+- Checked on the dev stack with the Pi's `router.toml`: a steady 0 W for 4
+  minutes raised nothing, where the old setup fired at 2 minutes. With PV
+  stopped and grid readings still arriving, the entity was unknown within
+  30s, the dead-ticks alert fired at about 40s and the freshness alert at
+  about 1m 50s. `null`, a missing key and a returning value were checked
+  on a number, an enum and a boolean entity.

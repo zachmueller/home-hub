@@ -152,19 +152,19 @@ automation:
   # isn't answering. The entity is `unavailable` while the device is offline,
   # so this only fires while its availability is online.
   #
-  # `last_reported` moves each time the router reports the value, even when
-  # it hasn't changed. The router stops reporting a sensor 30 seconds after
-  # its last reading, so 90 seconds without a report is 2 minutes without a
-  # reading. Templates that use now() are checked once a minute.
+  # The router sends a sensor as null once it has had no reading for 30
+  # seconds, at its next publish for the device (every 10s for the inverter),
+  # and null is unknown here. So 80 seconds of unknown is about 2 minutes
+  # without a reading. It watches the state, not `last_reported`: an MQTT
+  # entity's `last_reported` stands still while its value does, so that
+  # fired every time PV sat at 0 W at dawn and dusk (decision 75).
   - id: sigen_inverter_no_fresh_data
     alias: "Inverter: no PV power reading for 2 minutes"
     triggers:
-      - trigger: template
-        value_template: >-
-          {% set entity = states.sensor.sigen_inverter_pv_power_w %}
-          {{ entity is not none
-             and entity.state not in ['unavailable', 'unknown']
-             and (now() - entity.last_reported).total_seconds() > 90 }}
+      - trigger: state
+        entity_id: sensor.sigen_inverter_pv_power_w
+        to: "unknown"
+        for: "00:01:20"
     actions:
       - action: script.hub_alert
         data:
@@ -174,6 +174,29 @@ automation:
             The ESP32 is online but no pv_power_w has arrived for 2 minutes,
             so the inverter probably isn't answering Modbus. Check the
             inverter's wired port and its DHCP reservation.
+
+  # Seconds the ESP32 got no data from the inverter, in each 60s health
+  # report (decision 35): 0 normally, 60 a minute during an outage. This
+  # catches a link that fails now and then, which never goes quiet for the
+  # freshness alert's 2 minutes. Any dead tick is worth a look
+  # (docs/cutover.md, part E).
+  - id: sigen_inverter_modbus_dead_ticks
+    alias: "Inverter: Modbus reads failing"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.sigen_inverter_modbus_dead_ticks
+        above: 0
+    actions:
+      - action: script.hub_alert
+        data:
+          alert_id: sigen_inverter_modbus_dead_ticks
+          title: "Inverter: Modbus reads failing"
+          message: >-
+            The ESP32 got no data from the inverter for
+            {{ states('sensor.sigen_inverter_modbus_dead_ticks') | int(0) }}
+            of the last 60 seconds. If it keeps happening, check the
+            inverter's wired port, and modbus_dead_ticks and
+            modbus_reconnects in the store.
 
   # Rediscovery found the inverter at a new address and adopted it (FINDINGS
   # 43 in the old logger: a lost DHCP lease caused a 14-hour outage). The
