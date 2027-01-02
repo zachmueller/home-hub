@@ -140,8 +140,9 @@ inverter, and the production ESP32 stays off every network.
   - the production ESP32: its MAC from its bench run
     (`docs/on-device-checks.md`, the production board's section).
   - the Mac: `PG_HBA_ANALYST_ADDRESS`, the only outside address Postgres
-    accepts, as `analyst` over TLS. Grafana and `counter-check` connect from
-    it. On Wi-Fi, macOS uses a private address per network, not the
+    accepts, as `analyst` over TLS. `counter-check` (C10) and `psql` connect
+    from it. Grafana doesn't: it waits for the NAS and reads a replica on the
+    Mac Studio, and this rule goes once that works (decision 76). On Wi-Fi, macOS uses a private address per network, not the
     hardware MAC (`ifconfig en0` shows the one in use): its **Private Wi-Fi
     address** (System Settings → Wi-Fi → the network → Details…) must be
     **Fixed**, not Rotating, or the reservation stops matching.
@@ -688,9 +689,8 @@ copy and load about 4.
 ## D. After the hub has proved itself: the AWS decommission
 
 Steps 3 to 7 of the decommission note's "Decommission steps". Steps 1 and 2
-were C1 to C3. Wait until C10 has passed and a day of data looks right in
-Grafana: until then, a rollback gets the old logger back with its S3 uploads
-and live stream working. From the old repo's `cloud/infrastructure`, with
+were C1 to C3. Wait until C10 has passed and D0 has: until then, a rollback
+gets the old logger back with its S3 uploads and live stream working. From the old repo's `cloud/infrastructure`, with
 the `solar` profile (logged in with `aws sso login --profile solar`). These
 change and delete production resources, and some can't be undone.
 
@@ -745,6 +745,52 @@ questions the decommission note left open:
 
 ### The steps
 
+- **D0. A day of good data**, checked on the Pi with SQL (decision 76: the
+  check used to be Grafana, which now waits for the NAS). Once the hub has
+  run a day or more, read it as `analyst` over the container's loopback,
+  from the Mac, where 1Password is. The password goes in on stdin, never on
+  a command line:
+
+  ```sh
+  { op read op://<vault>/pg-analyst/password; cat d0.sql; } | ssh <pi> \
+    'cd ~/home-hub/deploy && docker compose exec -T timescaledb sh -c \
+     "IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -X -h 127.0.0.1 -U analyst -d telemetry"'
+  ```
+
+  with `d0.sql` (not kept in the repo) holding, from `<from>`, the first
+  full hour after C9:
+
+  ```sql
+  -- Every hour: 3600 at 1Hz, 360 at 10s, 60 a minute (the last hour is partial).
+  SELECT date_trunc('hour', time) AS hour,
+    count(*) FILTER (WHERE sensor_id = 'pv_power_w')        AS "1hz",
+    count(*) FILTER (WHERE sensor_id = 'grid_frequency_hz') AS "10s",
+    count(*) FILTER (WHERE sensor_id = 'uptime_s')          AS "60s"
+  FROM readings WHERE device_id = 'sigen_inverter' AND time >= '<from>'
+  GROUP BY 1 ORDER BY 1;
+  -- Every gap over 1.5s.
+  WITH t AS (SELECT time, lag(time) OVER (ORDER BY time) AS prev FROM readings
+             WHERE device_id = 'sigen_inverter' AND sensor_id = 'pv_power_w' AND time >= '<from>')
+  SELECT prev, time, time - prev AS gap FROM t WHERE time - prev > interval '1.5 s';
+  -- The ESP32's health: all 0.
+  SELECT sensor_id, max(value) FROM readings WHERE device_id = 'sigen_inverter' AND time >= '<from>'
+    AND sensor_id IN ('modbus_dead_ticks', 'modbus_reconnects', 'modbus_rediscoveries', 'buffer_samples_dropped')
+  GROUP BY 1;
+  -- No energy counter goes backwards: every drop 0.
+  WITH c AS (SELECT sensor_id, value - lag(value) OVER (PARTITION BY sensor_id ORDER BY time) AS step
+             FROM readings WHERE device_id = 'sigen_inverter' AND sensor_id LIKE '%energy_total_wh' AND time >= '<from>')
+  SELECT sensor_id, min(step) AS worst_step FROM c GROUP BY 1;
+  SELECT count(*) AS rejected FROM rejected_messages WHERE time >= '<from>';
+  ```
+
+  **Stop** at a short hour or a gap you can't explain (a known restart, a
+  reboot's second: decision 74), any health value above 0, a negative
+  `worst_step`, or a rejected message. **Passed 2027-01-02**, from
+  2027-01-01 00:00Z to 05:09Z: every hour complete (08:00 had one row more,
+  when the board's sample phase crossed a whole second), only the three gaps
+  of 1 January's maintenance window (00:25 to 00:33Z: a reboot's second, a
+  router restart, the OTA), every health value 0, no counter step below 0,
+  nothing rejected.
 Set `OUT` to this repo's `../data/cutover` folder in the shell you run them
 in, and fill the placeholders from `cloud.json` (`domain`, `certificate_arn`,
 `cognito_user_pool_id`, `cognito_client_id`, `live_cert_id`, `bucket`).
@@ -953,8 +999,9 @@ in, and fill the placeholders from `cloud.json` (`domain`, `certificate_arn`,
   archive stays in the data folder as a cold copy. It's about 14GB in the
   database before compression and 729MB after (`docs/sizing.md`), and the
   compression policy takes care of it over the following days.
-- Grafana on the Mac, reading the Pi as `analyst` over TLS
-  (`deploy/README.md`, "Things worth knowing").
+- **Grafana waits for the NAS** (decision 76): the backups, a replica
+  restored from them on the Mac Studio, and Grafana reading that, never the
+  Pi. That's stage 8 of `docs/hardware-stages.md`.
 - **The real sizing figures**, after a week or so: the router's `db_*`
   health metrics (bytes per row before and after compression, rows per
   day) into `docs/sizing.md` beside WP6's, and into the TimescaleDB store

@@ -15,8 +15,9 @@ the board checks in `docs/on-device-checks.md`, and the cutover's steps in
 | 3 | Bench checks on the spare board, part 2 (done 2026-12-31) | Agent, with you at the bench | Stage 2 |
 | 4 | Ready for the cutover (done 2027-01-01) | You and an agent | Stage 3, the production board, the SSD, the old Pi |
 | 5 | The cutover (done 2027-01-01, but PoE) | You, with an agent on the Mac | Stage 4 |
-| 6 | The AWS decommission | You, with an agent reviewing | A day or so of good data after stage 5 |
+| 6 | The AWS decommission | You, with an agent reviewing | A day or so of good data after stage 5, checked with SQL (part D's D0) |
 | 7 | Afterwards | Agent, with you for the Pi | Stage 5 (the import can start before stage 6) |
+| 8 | Backups, the replica and Grafana | Agent, with you for the Pi, the NAS and the Mac Studio | The NAS on the LAN |
 
 ## How to run the agent sessions
 
@@ -434,9 +435,10 @@ push. Note the cutover time for part E's history import.
 
 ## Stage 6: the AWS decommission
 
-**Hardware:** none new. Wait until C10 has passed and a day or so of data
-looks right in Grafana. Until then, a rollback still gets the old setup
-back whole.
+**Hardware:** none new. Wait until C10 has passed and D0's check of a day
+or so of data has (`docs/cutover.md` part D: SQL on the Pi, since Grafana
+waits for stage 8). D0 passed on 2027-01-02. Until then, a rollback still gets the old setup back
+whole.
 
 **Covers** `docs/cutover.md` part D. You run every AWS and `cdk` command, from
 the old repo's `cloud/infrastructure`. The session reads what you paste and
@@ -444,11 +446,11 @@ checks it against the runbook's stop conditions before each next step.
 
 ```text
 Stage 6 of home-hub/docs/hardware-stages.md: the AWS decommission, which is
-docs/cutover.md part D. The hub has run since <cutover date> and the data
-looks right.
+docs/cutover.md part D. The hub has run since <cutover date> and D0's
+check passed.
 
 Read docs/cutover.md part D (including "What the CDK code says") and
-decisions 67, 69 and 71 in docs/decisions.md first.
+decisions 67, 69, 71 and 76 in docs/decisions.md first.
 
 I'll run every command in the old repo's cloud/infrastructure and in AWS
 myself, and paste the output. Before each next step, check what I pasted
@@ -470,9 +472,9 @@ renewal check, with the date from acm-before.json.
 
 **Hardware:** the hub running. For the import, the Pi reachable over SSH.
 
-**Covers** `docs/cutover.md` part E: the history import, Grafana on the Mac,
-the real sizing figures after a week, and later the PV energy block
-decision.
+**Covers** `docs/cutover.md` part E: the history import, the real sizing
+figures after a week, and later the PV energy block decision. Grafana isn't
+here: it's stage 8.
 
 ```text
 Stage 7 of home-hub/docs/hardware-stages.md: docs/cutover.md part E. The
@@ -489,11 +491,7 @@ first.
    anything is copied. Then give me the rsync and the commands for the Pi,
    which I run, and check the output I paste against the dry run, day by
    day.
-2. Grafana on the Mac, reading the Pi's Postgres as analyst over TLS
-   (verify-full with the hub's ca.pem), with the provisioned dashboard's
-   data source UID (decision 44). The analyst password stays in 1Password:
-   give me the step that needs it.
-3. Once there's a week of data: the real sizing figures from the router's
+2. Once there's a week of data: the real sizing figures from the router's
    db_* health metrics into docs/sizing.md beside WP6's, and the
    modbus_latency_p95_ms history for the decision on the PV energy block
    (the ESP32 note's TODO). Ask me to decide it.
@@ -502,3 +500,24 @@ Rules: don't connect to the inverter, don't use the real 1Password vault,
 don't run anything on the Pi yourself, and leave the old repo alone. Keep
 addresses and IDs out of the repo. Run `make check`, commit and don't push.
 ```
+
+## Stage 8: backups, the replica and Grafana
+
+**Hardware:** the NAS on the LAN, and the Mac Studio.
+
+**Covers** decision 76, in this order, with each step working before the
+next:
+
+1. **Backups**: `pgBackRest` on the hub, to the NAS, with incremental
+   backups and continuous WAL archiving, and Home Assistant's `/config`.
+2. **A restore on the Mac Studio**: the latest backup plus the archived WAL,
+   into a Postgres with the hub's TimescaleDB and PG versions. That's the
+   replica, restored again whenever there's something to look at.
+3. **Grafana on the Mac Studio**, reading the replica, with the provisioned
+   dashboard (decision 44).
+4. **Closing `analyst`'s LAN access on the Pi**: `pg_hba.conf`'s `hostssl`
+   rule, `PG_HBA_ANALYST_ADDRESS` and the published `PG_PORT`.
+
+Open question 21 comes first: its answers depend on the NAS, so settle them
+with Zach before anything is written. This runbook gets a part for the steps
+once they're known.

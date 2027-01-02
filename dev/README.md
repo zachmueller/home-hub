@@ -58,7 +58,8 @@ mosquitto_sub -h 127.0.0.1 -p "$MQTT_PORT" --cafile dev/certs/ca.pem \
 - **`mosquitto/acl_file` is written by hand** from the access rules table. The
   Pi's is generated from the router's config.
 - **Grafana is here for convenience.** On the real setup it runs on the Mac
-  and reads the Pi's database over the LAN. The starter dashboard is in
+  Studio and reads a replica restored from the NAS backups, never the Pi
+  (decision 76). The starter dashboard is in
   `grafana/provisioning/dashboards/`.
 - **Home Assistant has the Pi's configuration and alerts baked in**
   (`homeassistant/Dockerfile`), and no volume, so a new container starts

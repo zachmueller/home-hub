@@ -1798,3 +1798,34 @@ it has stopped. The bench missed it because it replays a sunny morning.
   30s, the dead-ticks alert fired at about 40s and the freshness alert at
   about 1m 50s. `null`, a missing key and a returning value were checked
   on a number, an enum and a boolean entity.
+
+## 76. Grafana waits for the NAS, and reads a replica on the Mac Studio (2027-01-02)
+
+The design notes put Grafana on the Mac Studio, reading the Pi's Postgres
+over the LAN as `analyst` in V1, with replicas restored from backups later.
+The repo had drifted to "the Mac", meaning the laptop that ran the cutover,
+and A5 gave `pg_hba.conf`'s one outside address to it. Nothing ran Grafana
+against the hub yet. Zach chose to build only the long-term version, once
+the NAS is on the LAN:
+
+- **Backups to the NAS**, as the hub note says: `pgBackRest`, with
+  incremental backups and continuous WAL archiving, so any point in time
+  can be restored. Home Assistant's `/config` goes there too.
+- **A replica on the Mac Studio, restored on demand**: the latest backup
+  plus the archived WAL, into a Postgres with the hub's versions
+  (TimescaleDB 2.32.3 on PG16 today), when there's something to look at.
+  It's as fresh as its last restore, which Zach preferred to a standby that
+  replays WAL all the time. Each restore also proves the backups restore.
+- **Grafana on the Mac Studio reads the replica**, never the Pi, with the
+  provisioned dashboard (decision 44). Heavy queries then never load the
+  hub, and nothing but backups leaves it.
+- **`analyst`'s LAN access closes once the replica works**: `pg_hba.conf`'s
+  `hostssl` rule, `PG_HBA_ANALYST_ADDRESS` and the published `PG_PORT`.
+  Until then it stays, for `counter-check` and `psql` from the laptop. On
+  the Pi itself, `analyst` works over the container's loopback, which is how
+  part D's D0 reads it.
+- **Stage 6 no longer waits for Grafana.** Its gate is D0: a day of data
+  checked with SQL on the Pi.
+- The details that depend on the NAS are open question 21.
+
+This is stage 8 of `docs/hardware-stages.md`.
